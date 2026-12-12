@@ -1,5 +1,9 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { punchPriorityOptionIndex, punchPriorityOptionValue } from '../main/ets/model/PunchPriority';
+import {
+  isManagementSessionExpired, isRegistrationRateLimited, ManagementRequestError, managementLoginErrorMessage,
+  managementRegistrationErrorMessage, registrationEmailCodeError
+} from '../main/ets/model/ManagementAuth';
 
 import { coreStartTimeForState } from '../main/ets/service/CoreStatusStore';
 
@@ -45,6 +49,41 @@ export default function localUnitTest() {
         expect(coreStartTimeForState(state, 1000, 9000)).assertEqual(0);
       });
       expect(coreStartTimeForState('core_started', 0, 10000)).assertEqual(10000);
+    });
+    it('managementLoginReportsCaptchaErrorsOnSuccessAndFailureStatuses', 0, () => {
+      const captchaMessage = '验证码错误或已过期，请重新输入';
+      expect(managementLoginErrorMessage(200, 565)).assertEqual(captchaMessage);
+      expect(managementLoginErrorMessage(400, 565)).assertEqual(captchaMessage);
+      expect(managementLoginErrorMessage(401, 565)).assertEqual(captchaMessage);
+      expect(managementLoginErrorMessage(401, 0)).assertEqual('管理账号或密码错误');
+      expect(managementLoginErrorMessage(429, 0)).assertEqual('请求过于频繁，请稍后再试');
+      expect(managementLoginErrorMessage(503, 0)).assertEqual('管理服务暂不可用，请稍后重试');
+    });
+    it('managementTokenIsDiscardedOnlyForUnauthorizedResponses', 0, () => {
+      expect(isManagementSessionExpired(new ManagementRequestError(401, 0, 'unauthorized'))).assertTrue();
+      expect(isManagementSessionExpired(new ManagementRequestError(403, 0, 'forbidden'))).assertFalse();
+      expect(isManagementSessionExpired(new ManagementRequestError(503, 0, 'service unavailable'))).assertFalse();
+      expect(isManagementSessionExpired(new Error('network offline'))).assertFalse();
+    });
+    it('registrationEmailCodeMustMatchTheCurrentEmail', 0, () => {
+      expect(registrationEmailCodeError('invalid', '', '')).assertEqual('请输入有效的邮箱地址');
+      expect(registrationEmailCodeError('next@example.invalid', 'old@example.invalid', '012345'))
+        .assertEqual('请先为当前邮箱获取验证码');
+      expect(registrationEmailCodeError('old@example.invalid', 'old@example.invalid', '12345'))
+        .assertEqual('请输入 6 位邮箱验证码');
+      expect(registrationEmailCodeError('old@example.invalid', 'old@example.invalid', '012345')).assertEqual('');
+    });
+    it('registrationDistinguishesBothCodesAndThrottling', 0, () => {
+      const fallback = '注册失败';
+      expect(managementRegistrationErrorMessage(new ManagementRequestError(200, 562, ''), fallback))
+        .assertEqual('邮箱验证码错误或已过期，请重新输入');
+      expect(managementRegistrationErrorMessage(new ManagementRequestError(400, 565, ''), fallback))
+        .assertEqual('图片验证码错误或已过期，请重新输入');
+      expect(managementRegistrationErrorMessage(new ManagementRequestError(409, 561, ''), fallback))
+        .assertEqual('该邮箱或手机号已被注册');
+      expect(isRegistrationRateLimited(new ManagementRequestError(429, 0, ''))).assertTrue();
+      expect(isRegistrationRateLimited(new ManagementRequestError(200, 567, ''))).assertTrue();
+      expect(isRegistrationRateLimited(new ManagementRequestError(503, 0, ''))).assertFalse();
     });
     it('punchPriorityUsesProtocolValues', 0, () => {
       expect(punchPriorityOptionValue(0)).assertEqual(1);

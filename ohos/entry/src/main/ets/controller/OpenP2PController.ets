@@ -81,15 +81,17 @@ export class OpenP2PController {
     }
   }
 
-  async applyManagedToken(token: string): Promise<void> {
+  async applyManagedToken(token: string, isCurrent: () => boolean): Promise<void> {
     const normalized = token.trim();
     const error = this.validateToken(normalized);
     if (error.length > 0) {
       throw new Error(error);
     }
     await this.service.saveToken(normalized);
-    this.state.token = normalized;
-    this.state.tokenLocked = true;
+    if (isCurrent()) {
+      this.state.token = normalized;
+      this.state.tokenLocked = true;
+    }
   }
 
   unlockManagedToken(): void {

@@ -6,7 +6,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { OpenP2PController } from '../controller/OpenP2PController';
 import { CoreUiState } from '../model/CoreUiState';
 import { DEFAULT_THEME_COLOR, OpenP2PTheme } from '../model/OpenP2PTheme';
-import { ManagementSession } from '../service/ManagementSession';
+import { isManagementSessionExpired, MANAGEMENT_SESSION_EXPIRED } from '../model/ManagementAuth';
+import { LoginRequest, RegisterRequest } from '../model/ManagementModels';
+import { ManagementSession, ManagementSignIn } from '../service/ManagementSession';
 import { AppColorMode, RuntimeStateStore } from '../service/RuntimeStateStore';
 import { DevicePage } from './DevicePage';
 import { HomePage } from './HomePage';
@@ -38,6 +40,9 @@ struct Index {
   private controller?: OpenP2PController;
   private tabsController: HdsTabsController = new HdsTabsController();
   private managementSession: ManagementSession = ManagementSession.getInstance();
+  private managementRevision: number = 0;
+  // Serialize local writes, but never make sign-in wait for a stale network response.
+  private managementChanges: Promise<void> = Promise.resolve();
   private runtimeStateStore?: RuntimeStateStore;
   private homeScroller: Scroller = new Scroller();
   private deviceScroller: Scroller = new Scroller();
@@ -58,10 +63,16 @@ struct Index {
       hilog.warn(DOMAIN, TAG, 'Unable to initialize PiP: %{public}s', JSON.stringify(error));
     });
     this.controller.startPolling();
+    this.managementSession.api.onSessionExpired = (): void => {
+      this.expireManagementSession();
+    };
     this.initializeManagement();
   }
 
   aboutToDisappear(): void {
+    this.managementRevision++;
+    this.managementSession.api.onSessionExpired = undefined;
+    this.managementSession.api.setToken('');
     this.controller?.stopPolling();
   }
 
@@ -173,40 +184,107 @@ struct Index {
   }
 
   private async initializeManagement(): Promise<void> {
+    const revision = ++this.managementRevision;
     try {
-      const authenticated = await this.managementSession.initialize();
-      this.updateManagementProfile();
-      if (authenticated) {
-        await this.controller?.applyManagedToken(this.managementSession.getOpenP2PToken());
-      } else {
-        this.controller?.unlockManagedToken();
+      const signIn = await this.managementSession.restore();
+      if (signIn) {
+        await this.commitManagementSignIn(revision, signIn, '', false);
       }
-      this.updateManagementAuthenticated(authenticated);
     } catch (error) {
-      hilog.error(DOMAIN, TAG, 'Management login failed: %{public}s', JSON.stringify(error));
-      this.updateManagementProfile();
-      this.updateManagementAuthenticated(false);
-      this.controller?.unlockManagedToken();
+      if (revision !== this.managementRevision) {
+        return;
+      }
+      if (isManagementSessionExpired(error)) {
+        this.expireManagementSession();
+      } else {
+        this.showManagementNotice('暂时无法恢复管理登录，请检查网络或重新登录');
+      }
     }
   }
 
-  private async saveManagementCredentials(username: string, password: string): Promise<boolean> {
-    const authenticated = await this.managementSession.saveCredentialsAndLogin(username, password);
-    this.updateManagementProfile();
-    if (authenticated) {
-      await this.controller?.applyManagedToken(this.managementSession.getOpenP2PToken());
-    } else {
-      this.controller?.unlockManagedToken();
-      this.updateManagementAuthenticated(false);
-      const message = this.managementSession.getLastError();
-      throw new Error(message.length > 0 ? message : '管理账号登录失败');
+  private async loginManagementAccount(request: LoginRequest): Promise<void> {
+    const revision = ++this.managementRevision;
+    const signIn = await this.managementSession.login(request);
+    await this.commitManagementSignIn(revision, signIn, request.user, true);
+    if (revision !== this.managementRevision) {
+      throw new Error('本次登录已取消，请重试');
     }
-    this.updateManagementAuthenticated(authenticated);
-    return authenticated;
+    this.showManagementNotice('登录成功');
   }
 
-  private async clearManagementCredentials(): Promise<void> {
-    await this.managementSession.clear();
+  private async registerManagementAccount(request: RegisterRequest): Promise<boolean> {
+    const revision = ++this.managementRevision;
+    const signIn = await this.managementSession.register(request);
+    if (!signIn || revision !== this.managementRevision) {
+      return false;
+    }
+    try {
+      await this.commitManagementSignIn(revision, signIn, request.user, true);
+    } catch (_) {
+      return false;
+    }
+    if (revision !== this.managementRevision) {
+      return false;
+    }
+    this.showManagementNotice('注册成功，已自动登录');
+    return true;
+  }
+
+  private commitManagementSignIn(revision: number, signIn: ManagementSignIn, username: string,
+    save: boolean): Promise<void> {
+    return this.queueManagementChange(revision, async (): Promise<void> => {
+      if (save) {
+        await this.managementSession.saveToken(signIn.token);
+      }
+      const isCurrent = (): boolean => revision === this.managementRevision;
+      if (!isCurrent()) {
+        return;
+      }
+      const profile = signIn.profile;
+      await this.controller?.applyManagedToken(profile.token || '', isCurrent);
+      if (!isCurrent()) {
+        return;
+      }
+      this.managementSession.api.setToken(signIn.token);
+      this.managementUsername = profile.user || username;
+      this.managementEmail = profile.email || '';
+      this.managementPhone = profile.phone || '';
+      this.managementAddTime = profile.addtime || '';
+      this.updateManagementAuthenticated(true);
+    });
+  }
+
+  private queueManagementChange(revision: number, change: () => Promise<void>): Promise<void> {
+    const next = this.managementChanges.then(async (): Promise<void> => {
+      if (revision === this.managementRevision) {
+        await change();
+      }
+    });
+    this.managementChanges = next.catch((): void => {});
+    return next;
+  }
+
+  private clearManagementSession(): Promise<void> {
+    const revision = ++this.managementRevision;
+    return this.queueManagementChange(revision, async (): Promise<void> => {
+      await this.managementSession.saveToken('');
+      if (revision === this.managementRevision) {
+        this.resetManagementState();
+      }
+    });
+  }
+
+  private expireManagementSession(): void {
+    this.resetManagementState();
+    this.showManagementNotice(MANAGEMENT_SESSION_EXPIRED);
+    const revision = ++this.managementRevision;
+    this.queueManagementChange(revision, (): Promise<void> => this.managementSession.saveToken('')).catch((): void => {
+      hilog.warn(DOMAIN, TAG, 'Unable to remove expired management token');
+    });
+  }
+
+  private resetManagementState(): void {
+    this.managementSession.api.setToken('');
     this.managementUsername = '';
     this.managementEmail = '';
     this.managementPhone = '';
@@ -215,27 +293,11 @@ struct Index {
     this.controller?.unlockManagedToken();
   }
 
-  private async registerManagementAccount(username: string, password: string, phone: string,
-    email: string): Promise<boolean> {
-    const authenticated = await this.managementSession.registerAndLogin(username, password, phone, email);
-    this.updateManagementProfile();
-    if (!authenticated) {
-      this.controller?.unlockManagedToken();
-      this.updateManagementAuthenticated(false);
-      const message = this.managementSession.getLastError();
-      throw new Error(message.length > 0 ? message : '注册失败，请稍后重试');
+  private showManagementNotice(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (_) {
     }
-    await this.controller?.applyManagedToken(this.managementSession.getOpenP2PToken());
-    this.updateManagementAuthenticated(true);
-    return true;
-  }
-
-  private updateManagementProfile(): void {
-    const profile = this.managementSession.getProfile();
-    this.managementUsername = profile.user ? profile.user : this.managementSession.getUsername();
-    this.managementEmail = profile.email ? profile.email : '';
-    this.managementPhone = profile.phone ? profile.phone : '';
-    this.managementAddTime = profile.addtime ? profile.addtime : '';
   }
 
   private async setBackgroundKeepAliveEnabled(enabled: boolean): Promise<boolean> {
@@ -274,11 +336,9 @@ struct Index {
       simulatedLocationEnabled: this.simulatedLocationEnabled,
       pictureInPictureEnabled: this.pictureInPictureEnabled,
       colorMode: this.colorMode,
-      onSaveManagementCredentials: async (username: string, password: string): Promise<boolean> =>
-        this.saveManagementCredentials(username, password),
-      onRegisterManagementAccount: async (username: string, password: string, phone: string,
-        email: string): Promise<boolean> => this.registerManagementAccount(username, password, phone, email),
-      onClearManagementCredentials: async (): Promise<void> => this.clearManagementCredentials(),
+      onLoginManagementAccount: (request: LoginRequest): Promise<void> => this.loginManagementAccount(request),
+      onRegisterManagementAccount: (request: RegisterRequest): Promise<boolean> => this.registerManagementAccount(request),
+      onClearManagementSession: (): Promise<void> => this.clearManagementSession(),
       onBackgroundKeepAliveChange: async (enabled: boolean): Promise<boolean> =>
         this.setBackgroundKeepAliveEnabled(enabled),
       onSimulatedLocationChange: async (enabled: boolean): Promise<boolean> =>
@@ -324,7 +384,6 @@ struct Index {
             HomePage({
               state: this.state,
               managementAuthenticated: this.managementAuthenticated,
-              managementUsername: this.managementUsername,
               scrollController: this.homeScroller,
               onOpenSettings: (): void => {
                 this.showSettings = true;
@@ -332,10 +391,9 @@ struct Index {
               onSaveToken: (): void => {
                 this.controller?.saveToken();
               },
-              onSaveManagementCredentials: async (username: string, password: string): Promise<boolean> =>
-                this.saveManagementCredentials(username, password),
-              onRegisterManagementAccount: async (username: string, password: string, phone: string,
-                email: string): Promise<boolean> => this.registerManagementAccount(username, password, phone, email)
+              onLoginManagementAccount: (request: LoginRequest): Promise<void> => this.loginManagementAccount(request),
+              onRegisterManagementAccount: (request: RegisterRequest): Promise<boolean> =>
+                this.registerManagementAccount(request)
             })
           }
           .width('100%').height('100%')
