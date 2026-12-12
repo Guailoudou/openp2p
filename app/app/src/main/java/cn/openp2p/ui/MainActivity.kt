@@ -17,7 +17,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -33,14 +32,18 @@ import cn.openp2p.Logger
 import cn.openp2p.DeviceNameResolver
 import cn.openp2p.OpenP2PService
 import cn.openp2p.R
+import cn.openp2p.management.ApiException
+import cn.openp2p.management.MANAGEMENT_SESSION_EXPIRED
 import cn.openp2p.management.ManagementSession
 import cn.openp2p.security.SecureCredentialStore
 import cn.openp2p.security.tokenValidationError
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import openp2p.Openp2p
@@ -56,6 +59,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniBar: LinearLayout
     private lateinit var miniBarHost: FrameLayout
     private lateinit var session: ManagementSession
+    private lateinit var authSheets: ManagementAuthSheets
+    private var accountDetails: BottomSheetDialog? = null
     private lateinit var secureStore: SecureCredentialStore
     private var selected = HOME
     private var homeBusy = false
@@ -84,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Logger.init(getExternalFilesDir("log") ?: filesDir)
         session = ManagementSession.get(this)
+        authSheets = ManagementAuthSheets(this, session, ::openAgreement)
         retainedNetwork = lastCustomNonConfigurationInstance as? NetworkScreen.Snapshot
         secureStore = SecureCredentialStore.get(this)
         selected = savedInstanceState?.getInt(STATE_SELECTED, HOME) ?: HOME
@@ -112,7 +118,7 @@ class MainActivity : AppCompatActivity() {
             }
             addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
                 override fun onPageSelected(position: Int) {
-                    val tab = tabIds()[position]
+                    val tab = tabIds().getOrNull(position) ?: return
                     if (!rebuildingNavigation && selected != tab) navigation.selectedItemId = tab
                 }
             })
@@ -171,17 +177,37 @@ class MainActivity : AppCompatActivity() {
 
         managedNavigation = session.authenticated
         rebuildNavigation()
+        showSelected()
         updateCoreToggle()
         registerReceiver(statusReceiver, IntentFilter(OpenP2PService.ACTION_STATUS_CHANGED))
         receiverRegistered = true
         lifecycleScope.launch {
-            val result = runCatching {
-                (session.authenticated || session.initialize()).also { if (it) saveManagedToken(session.profile.token) }
+            session.status.collect { status ->
+                val signedIn = status == ManagementSession.Status.SIGNED_IN
+                if (signedIn != managedNavigation) {
+                    if (signedIn) {
+                        tokenDraft = session.profile.token
+                        authSheets.dismiss()
+                    } else {
+                        accountDetails?.dismiss()
+                        deviceScreen = null
+                        networkScreen = null
+                        retainedNetwork = null
+                        pageHosts.remove(DEVICES)
+                        pageHosts.remove(NETWORK)
+                    }
+                    rebuildNavigation(signedIn)
+                    showSelected()
+                }
+                if (status == ManagementSession.Status.EXPIRED) content.toast(MANAGEMENT_SESSION_EXPIRED)
             }
-            val loggedIn = result.getOrDefault(false)
-            rebuildNavigation(loggedIn)
-            showSelected()
-            result.exceptionOrNull()?.let { content.toast(it.message ?: getString(R.string.login_failed)) }
+        }
+        lifecycleScope.launch {
+            try {
+                session.initialize()
+            } catch (_: ApiException) {
+                if (!session.authenticated) content.toast(getString(R.string.management_restore_failed))
+            }
         }
         if (savedInstanceState?.getBoolean("appearance_open") == true) root.post { showAppearanceSettings() }
     }
@@ -237,6 +263,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        authSheets.dismiss()
+        accountDetails?.dismiss()
         foregroundCheckJob?.cancel()
         if (receiverRegistered) unregisterReceiver(statusReceiver)
         logHandler.removeCallbacksAndMessages(null)
@@ -633,134 +661,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showManagementAccount() {
-        bottomSheet(getString(R.string.management_account)) { dialog ->
-            if (session.authenticated) {
-                keyValue(getString(R.string.account_label), session.profile.user.ifBlank { session.username })
-                val emailValue = session.profile.email.trim()
-                keyValue(getString(R.string.email), maskedEmail(emailValue)).apply {
-                    if (emailValue.isNotBlank()) setOnClickListener {
-                        (getChildAt(1) as? TextView)?.text = emailValue
-                    }
+        if (!session.authenticated) {
+            authSheets.showLogin()
+            return
+        }
+        val sheet = bottomSheet(getString(R.string.management_account)) { dialog ->
+            val profile = session.profile
+            keyValue(getString(R.string.account_label), profile.user.ifBlank { session.username })
+            val emailValue = profile.email.trim()
+            keyValue(getString(R.string.email), maskedEmail(emailValue)).apply {
+                if (emailValue.isNotBlank()) setOnClickListener {
+                    (getChildAt(1) as? TextView)?.text = emailValue
                 }
-                val phoneValue = session.profile.phone.trim()
-                keyValue(getString(R.string.phone), maskedContact(phoneValue)).apply {
-                    if (phoneValue.isNotBlank()) setOnClickListener {
-                        (getChildAt(1) as? TextView)?.text = phoneValue
-                    }
+            }
+            val phoneValue = profile.phone.trim()
+            keyValue(getString(R.string.phone), maskedContact(phoneValue)).apply {
+                if (phoneValue.isNotBlank()) setOnClickListener {
+                    (getChildAt(1) as? TextView)?.text = phoneValue
                 }
-                keyValue(getString(R.string.registration_time), session.profile.addTime.ifBlank { getString(R.string.unknown_value) })
-                label(getString(R.string.token_locked_by_login), true)
-                destructiveAction(getString(R.string.sign_out)) {
-                    context.confirm(getString(R.string.sign_out), getString(R.string.sign_out_confirm), getString(R.string.sign_out), true) {
-                        lifecycleScope.launch {
-                            session.logout()
-                            deviceScreen = null
-                            networkScreen = null
-                            retainedNetwork = null
-                            selected = HOME
-                            rebuildNavigation(false)
-                            dialog.dismiss()
-                            showHome()
-                        }
-                    }
-                }
-            } else {
-                val user = field(getString(R.string.username), session.username)
-                val password = field(getString(R.string.password), password = true)
-                val loginButton = action(getString(R.string.sign_in_save)) {}
-                loginButton.setOnClickListener {
-                    val username = user.text?.toString()?.trim().orEmpty()
-                    val passwordValue = password.text?.toString().orEmpty()
-                    if (username.isBlank()) { user.showError(getString(R.string.username)); return@setOnClickListener }
-                    if (passwordValue.isBlank()) { password.showError(getString(R.string.password)); return@setOnClickListener }
-                    loginButton.setLoading(true, getString(R.string.sign_in_save), getString(R.string.signing_in))
+            }
+            keyValue(getString(R.string.registration_time), profile.addTime.ifBlank { getString(R.string.unknown_value) })
+            label(getString(R.string.token_locked_by_login), true)
+            destructiveAction(getString(R.string.sign_out)) {
+                context.confirm(getString(R.string.sign_out), getString(R.string.sign_out_confirm), getString(R.string.sign_out), true) {
                     lifecycleScope.launch {
-                        val ok = session.login(username, passwordValue)
-                        loginButton.setLoading(false, getString(R.string.sign_in_save), getString(R.string.signing_in))
-                        if (ok) {
-                            saveManagedToken(session.profile.token)
-                            rebuildNavigation(true)
-                            dialog.dismiss()
-                            showHome()
-                            content.snack(getString(R.string.login_success))
-                        } else password.showError(session.lastError.ifBlank { getString(R.string.login_failed) })
+                        session.logout()
+                        dialog.dismiss()
                     }
                 }
-                secondaryAction(getString(R.string.register_account)) {
-                    dialog.dismiss()
-                    showRegistration()
-                }
             }
         }
-    }
-
-    private fun showRegistration() {
-        bottomSheet(getString(R.string.register_title), large = true) { dialog ->
-            label(getString(R.string.register_description), true)
-            val user = field(getString(R.string.username_minimum))
-            val password = field(getString(R.string.password_minimum), password = true)
-            val confirmation = field(getString(R.string.confirm_password), password = true)
-            val phone = field(getString(R.string.phone_optional)).apply { inputType = android.text.InputType.TYPE_CLASS_PHONE }
-            val email = field(getString(R.string.email_recovery_hint)).apply {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            }
-            val agreement = CheckBox(context).apply {
-                text = getString(R.string.agree_user_agreement)
-                setTextColor(color(R.color.text_primary))
-                AppearancePreferences.tint(this)
-            }
-            addView(agreement, LinearLayout.LayoutParams(-1, -2))
-            val agreementLinks = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(agreementLink(getString(R.string.view_user_agreement)) {
-                    openAgreement(AGREEMENT_URL)
-                }, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(agreementLink(getString(R.string.view_privacy_agreement)) {
-                    openAgreement(PRIVACY_AGREEMENT_URL)
-                }, LinearLayout.LayoutParams(0, dp(48), 1f))
-            }
-            addView(agreementLinks, LinearLayout.LayoutParams(-1, -2))
-            val registerButton = action(getString(R.string.register_and_sign_in)) {}
-            registerButton.setOnClickListener {
-                val username = user.text?.toString()?.trim().orEmpty()
-                val passwordValue = password.text?.toString().orEmpty()
-                val confirmationValue = confirmation.text?.toString().orEmpty()
-                if (username.length < 8 || passwordValue.length < 8) {
-                    user.showError(getString(R.string.username_password_minimum_error))
-                    return@setOnClickListener
-                }
-                if (passwordValue != confirmationValue) {
-                    confirmation.showError(getString(R.string.passwords_do_not_match))
-                    return@setOnClickListener
-                }
-                if (!agreement.isChecked) {
-                    content.snack(getString(R.string.agreement_required))
-                    return@setOnClickListener
-                }
-                registerButton.setLoading(true, getString(R.string.register_and_sign_in), getString(R.string.registering))
-                lifecycleScope.launch {
-                    val ok = session.register(
-                        username, passwordValue, phone.text?.toString().orEmpty(), email.text?.toString().orEmpty()
-                    )
-                    registerButton.setLoading(false, getString(R.string.register_and_sign_in), getString(R.string.registering))
-                    if (ok) {
-                        saveManagedToken(session.profile.token)
-                        rebuildNavigation(true)
-                        dialog.dismiss()
-                        showHome()
-                        content.snack(getString(R.string.registration_success))
-                    } else confirmation.showError(session.lastError.ifBlank { getString(R.string.registration_failed) })
-                }
-            }
-        }
-    }
-
-    private fun agreementLink(label: String, action: () -> Unit) = TextView(this).apply {
-        text = label
-        textSize = 15f
-        gravity = Gravity.CENTER
-        setTextColor(color(R.color.brand_primary))
-        setOnClickListener { action() }
+        accountDetails = sheet
+        sheet.setOnDismissListener { if (accountDetails === sheet) accountDetails = null }
     }
 
     private fun openAgreement(url: String) {
@@ -903,8 +835,5 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_BLUETOOTH_PERMISSION_ASKED = "bluetooth_name_permission_asked"
         private const val STATE_SELECTED = "selected_navigation"
         private const val CONSOLE_URL = "https://console.openpxp.com/"
-        private const val AGREEMENT_URL = "https://console.openpxp.com/agreement"
-        private const val PRIVACY_AGREEMENT_URL =
-            "https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2013507738654513472"
     }
 }

@@ -6,52 +6,61 @@ import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-class ManagementApiClient {
-    @Volatile private var authorization = ""
-    fun setToken(value: String) { authorization = value }
+class ManagementApiClient(private val onSessionExpired: suspend (() -> Boolean) -> Unit = {}) {
+    private class Authorization(val value: String)
 
-    suspend fun login(user: String, password: String): String {
-        val json = request("/api/v1/user/login", "POST", JSONObject().put("user", user).put("password", password), false)
-        val token = json.optString("token")
-        if (json.optInt("error", -1) != 0 || token.isBlank()) throw ApiException("管理账号或密码错误")
+    @Volatile private var authorization = Authorization("")
+    internal fun setToken(value: String) { authorization = Authorization(value) }
+
+    suspend fun getCaptcha(): CaptchaChallenge {
+        val json = request("/api/v2/captcha?_t=${System.currentTimeMillis()}", "GET", authenticated = false)
+        val id = json.opt("id") as? String ?: ""
+        val image = json.opt("image") as? String ?: ""
+        if (id.isBlank() || !image.startsWith(CAPTCHA_IMAGE_PREFIX) ||
+            image.length <= CAPTCHA_IMAGE_PREFIX.length || image.length > 64 * 1024
+        ) throw ApiException("验证码图片格式错误，请换一张")
+        return CaptchaChallenge(id, image)
+    }
+
+    suspend fun login(user: String, password: String, captcha: CaptchaAnswer): String {
+        val json = request("/api/v2/user/login", "POST", authBody(user, password, captcha), authenticated = false)
+        val token = json.opt("token") as? String
+        if (json.optInt("error", -1) != 0 || token.isNullOrBlank()) {
+            throw ApiException("登录响应无效，请稍后重试")
+        }
         return token
     }
 
-    suspend fun profile(): UserProfile {
-        val root = request("/api/v1/user/profile", "POST")
+    suspend fun sendRegistrationEmailCode(email: String) {
+        val json = request("/api/v2/user/registercode?email=${enc(email)}", "GET", authenticated = false)
+        if (json.optInt("error", -1) != 0) throw ApiException("发送邮箱验证码失败，请稍后重试")
+    }
+
+    suspend fun profile(managementToken: String): UserProfile {
+        val root = request("/api/v1/user/profile", "POST", profileToken = managementToken)
         val p = root.optJSONObject("profile") ?: JSONObject()
         val coreToken = p.optString("token").trim()
-        if (root.optInt("error", 0) != 0 || tokenValidationError(coreToken).isNotEmpty()) {
-            throw ApiException("无法从用户信息获取 OpenP2P Token")
-        }
+        if (tokenValidationError(coreToken).isNotEmpty()) throw ApiException("无法从用户信息获取 OpenP2P Token")
         return UserProfile(coreToken, p.optString("user"), p.optString("email"), p.optString("phone"), p.optString("addtime"))
     }
 
-    suspend fun register(user: String, password: String, phone: String, email: String): String {
-        val json = request(
-            "/api/v2/user/register", "POST",
-            JSONObject().put("user", user).put("password", password).put("phone", phone).put("email", email),
-            false
-        )
-        val error = json.optInt("error", -1)
-        val token = json.optString("token")
-        if (error != 0 || token.isBlank()) {
-            val message = when (error) {
-                560 -> "该用户名已被注册"
-                561 -> "该邮箱或手机号已被注册"
-                563 -> "用户名和密码不能少于 8 个字符"
-                564 -> "邮箱格式不正确"
-                else -> "注册失败 ($error)"
-            }
-            throw ApiException(message)
-        }
-        return token
+    suspend fun register(registration: RegistrationRequest): String {
+        val body = authBody(registration.user, registration.password, registration.captcha)
+            .put("phone", registration.phone).put("email", registration.email).put("emailCode", registration.emailCode)
+        val json = request("/api/v2/user/signup", "POST", body, authenticated = false)
+        if (json.optInt("error", -1) != 0) throw ApiException("注册失败，请稍后重试")
+        return (json.opt("token") as? String).orEmpty()
     }
+
+    private fun authBody(user: String, password: String, captcha: CaptchaAnswer) = JSONObject()
+        .put("user", user).put("password", password).put("captchaId", captcha.id).put("captchaCode", captcha.code)
 
     suspend fun devices(): DeviceList {
         val root = request("/api/v1/devices", "GET")
@@ -123,45 +132,64 @@ class ManagementApiClient {
     private suspend fun push(name: String, subtype: Int, rsp: Int, edgeServer: String, body: JSONObject? = null) =
         request("/api/v1/device/${enc(name)}/push?subtype=$subtype&rsp=$rsp&edgeserver=${enc(edgeServer)}", "POST", body)
 
-    private suspend fun request(path: String, method: String, body: JSONObject? = null, authenticated: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun request(
+        path: String, method: String, body: JSONObject? = null, authenticated: Boolean = true,
+        profileToken: String? = null
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val snapshot = authorization
+        val token = profileToken ?: snapshot.value
+        if (authenticated && token.isBlank()) throw ApiException("管理账号未登录")
         val connection = URL("https://console.openpxp.com$path").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.connectTimeout = 10_000
             connection.readTimeout = 10_000
             connection.useCaches = false
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Content-Type", "application/json")
-            if (authenticated) {
-                if (authorization.isBlank()) throw ApiException("管理账号未登录")
-                connection.setRequestProperty("Authorization", authorization)
-            }
+            if (authenticated) connection.setRequestProperty("Authorization", token)
             if (body != null) {
                 connection.doOutput = true
                 connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
             }
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (authenticated && code == 401) throw ApiException("登录凭证无效，请重新登录")
-            if (code !in 200..299) throw ApiException("管理服务请求失败 ($code)${if (text.isBlank()) "" else "：$text"}")
-            val result = if (text.isBlank()) JSONObject() else JSONObject(text)
-            if (authenticated) checked(result)
+            val status = connection.responseCode
+            val ok = status in 200..299
+            val stream = if (ok) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val result = try {
+                if (text.isBlank()) JSONObject() else JSONObject(text)
+            } catch (_: JSONException) {
+                if (ok) throw ApiException("管理服务响应格式错误，请稍后重试")
+                JSONObject()
+            }
+            val businessCode = businessError(result)
+            if (authenticated && status == 401) {
+                // Validation of a candidate token must not expire the already-active session.
+                if (profileToken == null) onSessionExpired { authorization === snapshot }
+                throw ApiException(MANAGEMENT_SESSION_EXPIRED, status, businessCode)
+            }
+            if (!ok) throw ApiException("管理服务请求失败 ($status)", status, businessCode)
+            checked(result, status, authenticated)
             result
+        } catch (_: IOException) {
+            throw ApiException("无法连接管理服务，请检查网络后重试")
         } finally { connection.disconnect() }
     }
 
-    private fun checked(root: JSONObject) {
-        val raw = root.opt("error")
-        val error = when (raw) {
-            is Boolean -> if (raw) 1 else 0
+    private fun businessError(root: JSONObject): Int? {
+        val number = when (val raw = root.opt("error")) {
+            is Boolean -> if (raw) 1.0 else 0.0
             is Number -> raw.toDouble()
-            is String -> if (raw.isEmpty()) 0 else raw.toDoubleOrNull() ?: 1
-            else -> 0
+            is String -> if (raw.isEmpty()) 0.0 else raw.toDoubleOrNull() ?: 1.0
+            else -> 0.0
         }
-        if (error.toDouble() != 0.0) {
-            val detail = root.optString("message").ifBlank { root.optString("msg") }
-            throw ApiException("管理服务操作失败 ($raw)${if (detail.isBlank()) "" else ": $detail"}")
-        }
+        return if (number == 0.0) null else number.toInt().takeUnless { it == 0 } ?: 1
+    }
+
+    private fun checked(root: JSONObject, status: Int = 200, includeDetail: Boolean = true) {
+        val error = businessError(root) ?: return
+        val detail = if (includeDetail) root.optString("message").ifBlank { root.optString("msg") } else ""
+        throw ApiException("管理服务操作失败 ($error)${if (detail.isBlank()) "" else ": $detail"}", status, error)
     }
     private fun parseDevice(o: JSONObject) = Device(o.optString("id"), o.optString("name"), o.optString("remark"),
         o.optString("os"), o.optString("version"), o.optString("ip"), o.optString("ipv6"), o.optString("lanip"),
@@ -178,5 +206,3 @@ class ManagementApiClient {
         .put("dstHost", v.dstHost).put("dstPort", v.dstPort).put("whitelist", v.whitelist).put("specRelayNode", v.specRelayNode)
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 }
-
-class ApiException(message: String) : Exception(message)
