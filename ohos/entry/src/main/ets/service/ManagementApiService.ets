@@ -1,11 +1,12 @@
 import { http } from '@kit.NetworkKit';
+import { MANAGEMENT_SESSION_EXPIRED, ManagementRequestError, managementLoginErrorMessage } from '../model/ManagementAuth';
 import {
   ApiResult,
   DeviceEditRequest,
   DeviceListResponse,
   LoginRequest,
-  LoginResponse,
-  ManagementCredentials,
+  ManagementAuthResponse,
+  ManagementCaptcha,
   ManagementUserProfile,
   MemberStatusResponse,
   MappingDeleteRequest,
@@ -16,66 +17,79 @@ import {
   RemoteCheckResponse,
   RemoteCheckRequest,
   RegisterRequest,
-  RegisterResponse,
   SdwanConfig,
   UserProfileResponse
 } from '../model/ManagementModels';
 
 const SERVER_HOST = 'https://console.openpxp.com';
 const REQUEST_TIMEOUT = 10000;
+const CAPTCHA_IMAGE_PREFIX = 'data:image/png;base64,';
+const MAX_CAPTCHA_IMAGE_LENGTH = 64 * 1024;
 
 export class ManagementApiService {
   private token: string = '';
+  private tokenRevision: number = 0;
+  onSessionExpired?: () => void;
 
   setToken(token: string): void {
     this.token = token;
+    this.tokenRevision++;
   }
 
-  async login(credentials: ManagementCredentials): Promise<string> {
-    const body: LoginRequest = {
-      user: credentials.username,
-      password: credentials.password
-    };
-    const response = await this.request<LoginResponse>('/api/v1/user/login', http.RequestMethod.POST, body, false);
-    if (response.error !== 0 || !response.token || response.token.length === 0) {
-      throw new Error('管理账号或密码错误');
+  async getCaptcha(): Promise<ManagementCaptcha> {
+    const captcha = await this.request<ManagementCaptcha>(`/api/v2/captcha?_t=${Date.now()}`,
+      http.RequestMethod.GET, undefined, false);
+    if (typeof captcha.id !== 'string' || captcha.id.trim().length === 0 ||
+      typeof captcha.image !== 'string' || !captcha.image.startsWith(CAPTCHA_IMAGE_PREFIX) ||
+      captcha.image.length <= CAPTCHA_IMAGE_PREFIX.length || captcha.image.length > MAX_CAPTCHA_IMAGE_LENGTH) {
+      throw new Error('验证码图片格式错误，请换一张');
     }
-    return response.token;
+    return captcha;
   }
 
-  async register(request: RegisterRequest): Promise<string> {
+  async login(request: LoginRequest): Promise<string> {
     try {
-      const response = await this.request<RegisterResponse>('/api/v2/user/register',
+      const response = await this.request<ManagementAuthResponse>('/api/v2/user/login',
         http.RequestMethod.POST, request, false);
-      if (response.error !== 0 || !response.token || response.token.length === 0) {
-        throw new Error('注册失败，请稍后重试');
+      if ((response.error !== 0 && response.error !== '0') ||
+        typeof response.token !== 'string' || response.token.trim().length === 0) {
+        throw new Error('登录响应无效，请稍后重试');
       }
       return response.token;
     } catch (error) {
-      const message = this.errorMessage(error);
-      if (message.includes('(560)')) {
-        throw new Error('该用户名已被注册');
+      if (error instanceof ManagementRequestError) {
+        throw new Error(managementLoginErrorMessage(error.status, error.businessCode));
       }
-      if (message.includes('(561)')) {
-        throw new Error('该邮箱或手机号已被注册');
-      }
-      if (message.includes('(563)')) {
-        throw new Error('用户名和密码不能少于 8 个字符');
-      }
-      if (message.includes('(564)')) {
-        throw new Error('邮箱格式不正确');
-      }
-      throw new Error(message);
+      throw new Error(this.errorMessage(error));
     }
   }
 
-  async getUserProfile(): Promise<ManagementUserProfile> {
-    const response = await this.request<UserProfileResponse>('/api/v1/user/profile', http.RequestMethod.POST);
-    const token = response.profile?.token ? response.profile.token.trim() : '';
-    if ((response.error !== undefined && response.error !== 0) || !/^\d+$/.test(token) || token === '0') {
+  async sendRegistrationEmailCode(email: string): Promise<void> {
+    const response = await this.request<ManagementAuthResponse>(
+      `/api/v2/user/registercode?email=${encodeURIComponent(email)}`, http.RequestMethod.GET, undefined, false);
+    if (response.error !== 0 && response.error !== '0') {
+      throw new Error('发送邮箱验证码失败，请稍后重试');
+    }
+  }
+
+  async register(request: RegisterRequest): Promise<string> {
+    const response = await this.request<ManagementAuthResponse>('/api/v2/user/signup',
+      http.RequestMethod.POST, request, false);
+    if (response.error !== 0 && response.error !== '0') {
+      throw new Error('注册失败，请稍后重试');
+    }
+    return typeof response.token === 'string' ? response.token.trim() : '';
+  }
+
+  async getUserProfile(managementToken: string): Promise<ManagementUserProfile> {
+    const response = await this.request<UserProfileResponse>('/api/v1/user/profile', http.RequestMethod.POST,
+      undefined, true, true, managementToken);
+    const profile = response.profile;
+    const token = typeof profile?.token === 'string' ? profile.token.trim() : '';
+    if (!profile || !/^\d+$/.test(token) || /^0+$/.test(token)) {
       throw new Error('无法从用户信息获取 OpenP2P Token');
     }
-    return response.profile as ManagementUserProfile;
+    return profile;
   }
 
   async getDevices(): Promise<DeviceListResponse> {
@@ -168,17 +182,17 @@ export class ManagementApiService {
   }
 
   private async request<T>(path: string, method: http.RequestMethod, body?: Object,
-    authenticated: boolean = true, checkBusinessError: boolean = true): Promise<T> {
-    const request = http.createHttp();
+    authenticated: boolean = true, checkBusinessError: boolean = true, managementToken?: string): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
+    const tokenRevision = this.tokenRevision;
     if (authenticated) {
-      if (this.token.length === 0) {
-        request.destroy();
+      const token = managementToken ?? this.token;
+      if (token.length === 0) {
         throw new Error('管理账号未登录');
       }
-      headers.Authorization = this.token;
+      headers.Authorization = token;
     }
     const options: http.HttpRequestOptions = {
       method: method,
@@ -191,25 +205,17 @@ export class ManagementApiService {
     if (body !== undefined) {
       options.extraData = JSON.stringify(body);
     }
+    const request = http.createHttp();
     try {
       let response: http.HttpResponse;
       try {
         response = await request.request(`${SERVER_HOST}${path}`, options);
-      } catch (error) {
-        throw new Error(`管理服务请求失败：${String(error)}`);
+      } catch (_) {
+        throw new Error('无法连接管理服务，请检查网络后重试');
       }
-      if (response.responseCode < 200 || response.responseCode >= 300) {
-        if (authenticated && response.responseCode === 401) {
-          throw new Error('登录凭证无效，请重新登录');
-        }
-        throw new Error(`管理服务请求失败 (${response.responseCode})`);
-      }
-      const text = response.result as string;
-      if (text.length === 0) {
-        const emptyResult: ApiResult = {};
-        return emptyResult as T;
-      }
-      const parsed = JSON.parse(text) as Record<string, Object>;
+      const status = response.responseCode;
+      const ok = status >= 200 && status < 300;
+      const parsed = this.parseResponse(response.result, ok);
       const businessError = parsed['error'];
       let businessErrorCode = 0;
       if (typeof businessError === 'number') {
@@ -220,10 +226,19 @@ export class ManagementApiService {
         const parsedCode = Number(businessError);
         businessErrorCode = Number.isNaN(parsedCode) ? 1 : parsedCode;
       }
+      if (!ok) {
+        if (authenticated && status === 401) {
+          if (managementToken === undefined && tokenRevision === this.tokenRevision) {
+            this.onSessionExpired?.();
+          }
+          throw new ManagementRequestError(status, businessErrorCode, MANAGEMENT_SESSION_EXPIRED);
+        }
+        throw new ManagementRequestError(status, businessErrorCode, `管理服务请求失败 (${status})`);
+      }
       if (checkBusinessError && businessErrorCode !== 0) {
         const detailValue = parsed['message'] ? parsed['message'] : parsed['msg'];
         const detail = typeof detailValue === 'string' && detailValue.length > 0 ? `: ${detailValue}` : '';
-        throw new Error(`管理服务操作失败 (${businessErrorCode})${detail}`);
+        throw new ManagementRequestError(status, businessErrorCode, `管理服务操作失败 (${businessErrorCode})${detail}`);
       }
       if (!checkBusinessError) {
         parsed['error'] = businessErrorCode;
@@ -232,6 +247,25 @@ export class ManagementApiService {
     } finally {
       request.destroy();
     }
+  }
+
+  private parseResponse(result: string | Object | ArrayBuffer, ok: boolean): Record<string, Object> {
+    if (result === '') {
+      return {};
+    }
+    try {
+      if (typeof result === 'string') {
+        const parsed = JSON.parse(result) as Record<string, Object>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (_) {
+    }
+    if (ok) {
+      throw new Error('管理服务响应格式错误，请稍后重试');
+    }
+    return {};
   }
 
   private errorMessage(error: Object): string {

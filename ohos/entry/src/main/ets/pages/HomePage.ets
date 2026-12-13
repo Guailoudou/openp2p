@@ -3,91 +3,45 @@ import { StatusCard } from '../components/StatusCard';
 import { TokenCard } from '../components/TokenCard';
 import { ConfigurationOverview } from '../components/ConfigurationOverview';
 import { RegistrationForm } from '../components/RegistrationForm';
+import { ManagementLoginForm } from '../components/ManagementLoginForm';
 import { CoreUiState } from '../model/CoreUiState';
+import { LoginRequest, RegisterRequest } from '../model/ManagementModels';
 
 @Component
 export struct HomePage {
   @Consume private themeColor: string;
   @Consume private themeSoftColor: string;
   @ObjectLink state: CoreUiState;
-  @Prop managementAuthenticated: boolean = false;
-  @Prop managementUsername: string = '';
+  @Prop @Watch('onManagementAuthenticatedChanged') managementAuthenticated: boolean = false;
   @State private showManagementAccount: boolean = false;
   @State private registrationMode: boolean = false;
-  @State private accountInput: string = '';
-  @State private passwordInput: string = '';
-  @State private accountMessage: string = '';
-  @State private savingAccount: boolean = false;
   scrollController: Scroller = new Scroller();
   onOpenSettings: () => void = (): void => {};
   onSaveToken: () => void = (): void => {};
-  onSaveManagementCredentials: (username: string, password: string) => Promise<boolean> =
-    async (_username: string, _password: string): Promise<boolean> => false;
-  onRegisterManagementAccount: (username: string, password: string, phone: string, email: string) => Promise<boolean> =
-    async (_username: string, _password: string, _phone: string, _email: string): Promise<boolean> => false;
+  onLoginManagementAccount: (request: LoginRequest) => Promise<void> = async (_request: LoginRequest): Promise<void> => {
+    throw new Error('管理账号登录失败');
+  };
+  onRegisterManagementAccount: (request: RegisterRequest) => Promise<boolean> =
+    async (_request: RegisterRequest): Promise<boolean> => { throw new Error('注册失败，请稍后重试'); };
+
+  private onManagementAuthenticatedChanged(): void {
+    if (this.managementAuthenticated) {
+      this.showManagementAccount = false;
+    }
+  }
 
   @Builder
   private managementAccountSheet() {
     if (this.registrationMode) {
       RegistrationForm({
-        onRegister: async (username: string, password: string, phone: string, email: string): Promise<boolean> =>
-          this.onRegisterManagementAccount(username, password, phone, email),
-        onRegistered: (): void => {
-          this.registrationMode = false;
-          this.showManagementAccount = false;
-        }
+        onRegister: (request: RegisterRequest): Promise<boolean> => this.onRegisterManagementAccount(request),
+        onReturnToLogin: (): void => { this.registrationMode = false; }
       })
     } else {
-      Column({ space: 18 }) {
-        TextInput({ text: this.accountInput, placeholder: '请输入管理账号' })
-          .height(52).fontSize(16).backgroundColor($r('app.color.page_background')).borderRadius(14)
-          .onChange((value: string): void => { this.accountInput = value; this.accountMessage = ''; })
-        TextInput({ text: this.passwordInput, placeholder: '请输入管理密码' })
-          .type(InputType.Password).height(52).fontSize(16)
-          .backgroundColor($r('app.color.page_background')).borderRadius(14)
-          .onChange((value: string): void => { this.passwordInput = value; this.accountMessage = ''; })
-        if (this.accountMessage.length > 0) {
-          Text(this.accountMessage).width('100%').fontSize(14).fontColor($r('app.color.status_failed'))
-        }
-        Button(this.savingAccount ? '正在登录…' : '保存并登录')
-          .width('100%').height(48).enabled(!this.savingAccount)
-          .onClick((): void => { this.saveManagementAccount(); })
-        Button('注册新用户')
-          .width('100%').height(48).fontColor(this.themeColor)
-          .backgroundColor(Color.Transparent).enabled(!this.savingAccount)
-          .onClick((): void => { this.registrationMode = true; })
-      }
-      .width('100%').height('100%').constraintSize({ maxWidth: 640 })
-      .padding({ left: 20, right: 20, top: 16, bottom: 32 })
-    }
-  }
-
-  private async saveManagementAccount(): Promise<void> {
-    const username = this.accountInput.trim();
-    if (username.length === 0) {
-      this.accountMessage = '请输入管理账号';
-      return;
-    }
-    if (this.passwordInput.length === 0) {
-      this.accountMessage = '请输入管理密码';
-      return;
-    }
-    this.savingAccount = true;
-    try {
-      if (await this.onSaveManagementCredentials(username, this.passwordInput)) {
-        this.passwordInput = '';
-        this.accountMessage = '';
-        this.showManagementAccount = false;
-        this.getUIContext().getPromptAction().showToast({ message: '登录成功' });
-      } else {
-        this.accountMessage = '登录失败，请检查账号密码或网络';
-      }
-    } catch (error) {
-      const value = error as Record<string, Object>;
-      const message = value['message'];
-      this.accountMessage = typeof message === 'string' && message.length > 0 ? message : '登录失败';
-    } finally {
-      this.savingAccount = false;
+      ManagementLoginForm({
+        onLogin: (request: LoginRequest): Promise<void> => this.onLoginManagementAccount(request),
+        onOpenRegistration: (): void => { this.registrationMode = true; }
+      })
     }
   }
 
@@ -150,9 +104,6 @@ export struct HomePage {
                     .width('100%').height(48).fontColor(this.themeColor)
                     .backgroundColor(this.themeSoftColor).borderRadius(14)
                     .onClick((): void => {
-                      this.accountInput = this.managementUsername;
-                      this.passwordInput = '';
-                      this.accountMessage = '';
                       this.registrationMode = false;
                       this.showManagementAccount = true;
                     })
@@ -174,9 +125,10 @@ export struct HomePage {
     .align(Alignment.Top)
     .backgroundColor($r('app.color.page_background'))
     .bindSheet($$this.showManagementAccount, this.managementAccountSheet(), {
-      height: this.registrationMode ? SheetSize.LARGE : SheetSize.MEDIUM,
+      height: SheetSize.LARGE,
       dragBar: true,
       preferType: SheetType.BOTTOM,
+      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       title: { title: this.registrationMode ? '新用户注册' : '管理账号' }
     })
   }

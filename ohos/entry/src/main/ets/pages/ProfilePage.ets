@@ -1,5 +1,7 @@
 import { AboutPage } from './AboutPage';
+import { ManagementLoginForm } from '../components/ManagementLoginForm';
 import { RegistrationForm } from '../components/RegistrationForm';
+import { LoginRequest, RegisterRequest } from '../model/ManagementModels';
 import { AppColorMode } from '../service/RuntimeStateStore';
 
 @Component
@@ -12,10 +14,8 @@ export struct ProfilePage {
   @State private showBackgroundSettings: boolean = false;
   @State private showAppearanceSettings: boolean = false;
   @State private aboutPressed: boolean = false;
-  @State private accountInput: string = '';
-  @State private passwordInput: string = '';
-  @State private accountMessage: string = '';
-  @State private savingAccount: boolean = false;
+  @State private signingOut: boolean = false;
+  @State private signOutMessage: string = '';
   @State private managementEmailRevealed: boolean = false;
   @State private managementPhoneRevealed: boolean = false;
   @State private savingBackgroundSetting: boolean = false;
@@ -23,7 +23,7 @@ export struct ProfilePage {
   @State private localSimulatedLocationEnabled: boolean = false;
   @State private localPictureInPictureEnabled: boolean = false;
   @Prop managementUsername: string = '';
-  @Prop managementAuthenticated: boolean = false;
+  @Prop @Watch('onManagementAuthenticatedChanged') managementAuthenticated: boolean = false;
   @Prop managementEmail: string = '';
   @Prop managementPhone: string = '';
   @Prop managementAddTime: string = '';
@@ -31,11 +31,12 @@ export struct ProfilePage {
   @Prop simulatedLocationEnabled: boolean = false;
   @Prop pictureInPictureEnabled: boolean = false;
   @Prop colorMode: string = AppColorMode.SYSTEM;
-  onSaveManagementCredentials: (username: string, password: string) => Promise<boolean> =
-    async (_username: string, _password: string): Promise<boolean> => false;
-  onRegisterManagementAccount: (username: string, password: string, phone: string, email: string) => Promise<boolean> =
-    async (_username: string, _password: string, _phone: string, _email: string): Promise<boolean> => false;
-  onClearManagementCredentials: () => Promise<void> = async (): Promise<void> => {};
+  onLoginManagementAccount: (request: LoginRequest) => Promise<void> = async (_request: LoginRequest): Promise<void> => {
+    throw new Error('管理账号登录失败');
+  };
+  onRegisterManagementAccount: (request: RegisterRequest) => Promise<boolean> =
+    async (_request: RegisterRequest): Promise<boolean> => { throw new Error('注册失败，请稍后重试'); };
+  onClearManagementSession: () => Promise<void> = async (): Promise<void> => {};
   onBackgroundKeepAliveChange: (enabled: boolean) => Promise<boolean> =
     async (_enabled: boolean): Promise<boolean> => false;
   onSimulatedLocationChange: (enabled: boolean) => Promise<boolean> =
@@ -280,20 +281,19 @@ export struct ProfilePage {
     AboutPage()
   }
 
+  private onManagementAuthenticatedChanged(): void {
+    this.showManagementAccount = false;
+  }
+
   @Builder
   private managementAccountSheet() {
     if (this.registrationMode) {
       RegistrationForm({
-        onRegister: async (username: string, password: string, phone: string, email: string): Promise<boolean> =>
-          this.onRegisterManagementAccount(username, password, phone, email),
-        onRegistered: (): void => {
-          this.registrationMode = false;
-          this.showManagementAccount = false;
-        }
+        onRegister: (request: RegisterRequest): Promise<boolean> => this.onRegisterManagementAccount(request),
+        onReturnToLogin: (): void => { this.registrationMode = false; }
       })
-    } else {
+    } else if (this.managementAuthenticated) {
       Column({ space: 18 }) {
-        if (this.managementAuthenticated) {
         this.profileItem('账号', this.managementUsername)
         this.managementEmailItem()
         this.managementPhoneItem()
@@ -304,60 +304,27 @@ export struct ProfilePage {
             .fontSize(13).fontColor(this.themeColor)
         }.width('100%')
         Blank().layoutWeight(1)
-        Button(this.savingAccount ? '正在退出…' : '退出登录')
+        if (this.signOutMessage.length > 0) {
+          Text(this.signOutMessage).fontSize(14).fontColor($r('app.color.status_failed'))
+        }
+        Button(this.signingOut ? '正在退出…' : '退出登录')
           .width('100%')
           .height(48)
           .fontColor(Color.Red)
           .backgroundColor(Color.Transparent)
-          .enabled(!this.savingAccount)
+          .enabled(!this.signingOut)
           .onClick((): void => {
             this.confirmClearManagementAccount();
           })
-        } else {
-        TextInput({ text: this.accountInput, placeholder: '请输入管理账号' })
-          .height(52)
-          .fontSize(16)
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(14)
-          .onChange((value: string): void => {
-            this.accountInput = value;
-            this.accountMessage = '';
-          })
-
-        TextInput({ text: this.passwordInput, placeholder: '请输入管理密码' })
-          .type(InputType.Password)
-          .height(52)
-          .fontSize(16)
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(14)
-          .onChange((value: string): void => {
-            this.passwordInput = value;
-            this.accountMessage = '';
-          })
-
-        if (this.accountMessage.length > 0) {
-          Text(this.accountMessage)
-            .width('100%')
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-        }
-
-        Button(this.savingAccount ? '正在登录…' : '保存并登录')
-          .width('100%')
-          .height(48)
-          .enabled(!this.savingAccount)
-          .onClick((): void => {
-            this.saveManagementAccount();
-          })
-          Button('注册新用户')
-            .width('100%').height(48).fontColor(this.themeColor)
-            .backgroundColor(Color.Transparent).enabled(!this.savingAccount)
-            .onClick((): void => { this.registrationMode = true; })
-        }
       }
       .width('100%').height('100%')
       .constraintSize({ maxWidth: 640 })
       .padding({ left: 20, right: 20, top: 16, bottom: 32 })
+    } else {
+      ManagementLoginForm({
+        onLogin: (request: LoginRequest): Promise<void> => this.onLoginManagementAccount(request),
+        onOpenRegistration: (): void => { this.registrationMode = true; }
+      })
     }
   }
 
@@ -455,44 +422,19 @@ export struct ProfilePage {
     return `${value.substring(0, 3)}****${value.substring(value.length - 4)}`;
   }
 
-  private async saveManagementAccount(): Promise<void> {
-    if (this.accountInput.trim().length === 0 || this.passwordInput.length === 0) {
-      this.accountMessage = '请填写完整的账号和密码';
+  private async clearManagementAccount(): Promise<void> {
+    if (this.signingOut) {
       return;
     }
-    this.savingAccount = true;
+    this.signingOut = true;
+    this.signOutMessage = '';
     try {
-      const authenticated = await this.onSaveManagementCredentials(this.accountInput, this.passwordInput);
-      this.passwordInput = '';
-      if (authenticated) {
-        this.accountMessage = '';
-        this.showManagementAccount = false;
-      } else {
-        this.accountMessage = '账号已保存，但登录失败，请检查账号密码或网络';
-      }
-    } catch (error) {
-      this.accountMessage = `登录失败：${this.errorMessage(error)}`;
-    } finally {
-      this.savingAccount = false;
-    }
-  }
-
-  private errorMessage(error: Object): string {
-    const value = error as Record<string, Object>;
-    const message = value['message'];
-    return typeof message === 'string' && message.length > 0 ? message : String(error);
-  }
-
-  private async clearManagementAccount(): Promise<void> {
-    this.savingAccount = true;
-    try {
-      await this.onClearManagementCredentials();
-      this.accountInput = '';
-      this.passwordInput = '';
-      this.accountMessage = '';
+      await this.onClearManagementSession();
       this.showManagementAccount = false;
+    } catch (_) {
+      this.signOutMessage = '未能清除本机登录凭证，请重试';
     } finally {
-      this.savingAccount = false;
+      this.signingOut = false;
     }
   }
 
@@ -551,18 +493,17 @@ export struct ProfilePage {
           .borderRadius(16)
           .shadow({ radius: 16, color: $r('app.color.card_shadow'), offsetX: 0, offsetY: 6 })
           .onClick((): void => {
-            this.accountInput = this.managementUsername;
-            this.passwordInput = '';
-            this.accountMessage = '';
+            this.signOutMessage = '';
             this.registrationMode = false;
             this.managementEmailRevealed = false;
             this.managementPhoneRevealed = false;
             this.showManagementAccount = true;
           })
           .bindSheet($$this.showManagementAccount, this.managementAccountSheet(), {
-            height: this.registrationMode ? SheetSize.LARGE : SheetSize.MEDIUM,
+            height: this.managementAuthenticated ? SheetSize.MEDIUM : SheetSize.LARGE,
             dragBar: true,
             preferType: SheetType.BOTTOM,
+            keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
             title: { title: this.registrationMode ? '新用户注册' : '管理账号' }
           })
 

@@ -1,28 +1,24 @@
-export interface ManagementCredentials {
-  username: string;
-  password: string;
+export interface ManagementCaptcha {
+  id: string;
+  image: string;
 }
 
 export interface LoginRequest {
   user: string;
   password: string;
+  captchaId: string;
+  captchaCode: string;
 }
 
-export interface LoginResponse {
-  error: number;
+export interface ManagementAuthResponse {
+  error: number | string;
   token?: string;
 }
 
-export interface RegisterRequest {
-  user: string;
-  password: string;
+export interface RegisterRequest extends LoginRequest {
   phone: string;
   email: string;
-}
-
-export interface RegisterResponse {
-  error: number;
-  token?: string;
+  emailCode: string;
 }
 
 export interface ManagementUserProfile {

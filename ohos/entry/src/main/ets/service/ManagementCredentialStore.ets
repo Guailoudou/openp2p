@@ -1,9 +1,8 @@
 import { util } from '@kit.ArkTS';
 import { asset } from '@kit.AssetStoreKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { ManagementCredentials } from '../model/ManagementModels';
 
-const CREDENTIAL_ALIAS = 'openp2p_management_credentials';
+const LEGACY_CREDENTIAL_ALIAS = 'openp2p_management_credentials';
 const TOKEN_ALIAS = 'openp2p_management_token';
 const ASSET_NOT_FOUND = 24000002;
 const ASSET_ALREADY_EXISTS = 24000003;
@@ -12,24 +11,8 @@ export class ManagementCredentialStore {
   private encoder: util.TextEncoder = new util.TextEncoder();
   private decoder: util.TextDecoder = new util.TextDecoder();
 
-  async loadCredentials(): Promise<ManagementCredentials | undefined> {
-    const value = await this.load(CREDENTIAL_ALIAS);
-    if (value.length === 0) {
-      return undefined;
-    }
-    try {
-      const credentials = JSON.parse(value) as ManagementCredentials;
-      if (credentials.username.length === 0 || credentials.password.length === 0) {
-        return undefined;
-      }
-      return credentials;
-    } catch (_) {
-      return undefined;
-    }
-  }
-
-  async saveCredentials(credentials: ManagementCredentials): Promise<void> {
-    await this.save(CREDENTIAL_ALIAS, JSON.stringify(credentials));
+  async removeLegacyCredentials(): Promise<void> {
+    await this.remove(LEGACY_CREDENTIAL_ALIAS);
   }
 
   async loadToken(): Promise<string> {
@@ -42,11 +25,6 @@ export class ManagementCredentialStore {
       return;
     }
     await this.save(TOKEN_ALIAS, token);
-  }
-
-  async clear(): Promise<void> {
-    await this.remove(CREDENTIAL_ALIAS);
-    await this.remove(TOKEN_ALIAS);
   }
 
   private async load(alias: string): Promise<string> {
