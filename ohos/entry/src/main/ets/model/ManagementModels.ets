@@ -10,6 +10,11 @@ export interface LoginRequest {
   captchaCode: string;
 }
 
+export interface ManagementCredentials {
+  username: string;
+  password: string;
+}
+
 export interface ManagementAuthResponse {
   error: number | string;
   token?: string;

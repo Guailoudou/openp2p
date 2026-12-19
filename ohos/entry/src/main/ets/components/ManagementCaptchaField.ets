@@ -40,6 +40,7 @@ export class ManagementCaptchaState {
 
   invalidate(): void {
     this.revision++;
+    this.loading = false;
   }
 }
 

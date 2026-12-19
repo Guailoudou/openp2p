@@ -31,9 +31,10 @@ export struct ProfilePage {
   @Prop simulatedLocationEnabled: boolean = false;
   @Prop pictureInPictureEnabled: boolean = false;
   @Prop colorMode: string = AppColorMode.SYSTEM;
-  onLoginManagementAccount: (request: LoginRequest) => Promise<void> = async (_request: LoginRequest): Promise<void> => {
-    throw new Error('管理账号登录失败');
-  };
+  onLoginManagementAccount: (request: LoginRequest, rememberCredentials: boolean) => Promise<void> =
+    async (_request: LoginRequest, _rememberCredentials: boolean): Promise<void> => {
+      throw new Error('管理账号登录失败');
+    };
   onRegisterManagementAccount: (request: RegisterRequest) => Promise<boolean> =
     async (_request: RegisterRequest): Promise<boolean> => { throw new Error('注册失败，请稍后重试'); };
   onClearManagementSession: () => Promise<void> = async (): Promise<void> => {};
@@ -322,7 +323,8 @@ export struct ProfilePage {
       .padding({ left: 20, right: 20, top: 16, bottom: 32 })
     } else {
       ManagementLoginForm({
-        onLogin: (request: LoginRequest): Promise<void> => this.onLoginManagementAccount(request),
+        onLogin: (request: LoginRequest, rememberCredentials: boolean): Promise<void> =>
+          this.onLoginManagementAccount(request, rememberCredentials),
         onOpenRegistration: (): void => { this.registrationMode = true; }
       })
     }

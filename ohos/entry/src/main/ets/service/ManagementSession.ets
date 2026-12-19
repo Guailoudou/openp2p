@@ -1,4 +1,4 @@
-import { LoginRequest, ManagementUserProfile, RegisterRequest } from '../model/ManagementModels';
+import { LoginRequest, ManagementCredentials, ManagementUserProfile, RegisterRequest } from '../model/ManagementModels';
 import { ManagementApiService } from './ManagementApiService';
 import { ManagementCredentialStore } from './ManagementCredentialStore';
 
@@ -45,6 +45,22 @@ export class ManagementSession {
 
   saveToken(token: string): Promise<void> {
     return this.store.saveToken(token);
+  }
+
+  loadSavedCredentials(): Promise<ManagementCredentials | undefined> {
+    return this.store.loadSavedCredentials();
+  }
+
+  async updateSavedCredentials(credentials: ManagementCredentials | null): Promise<void> {
+    try {
+      if (credentials) {
+        await this.store.saveSavedCredentials(credentials);
+      } else {
+        await this.store.clearSavedCredentials();
+      }
+    } catch (_) {
+      throw new Error(credentials ? '无法保存账号和密码，请稍后重试' : '无法清除已保存的账号和密码，请稍后重试');
+    }
   }
 
   private async loadSignIn(token: string): Promise<ManagementSignIn> {

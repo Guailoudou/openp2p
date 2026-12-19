@@ -1,3 +1,5 @@
+import { ManagementCredentials } from './ManagementModels';
+
 const CAPTCHA_REJECTED = 565;
 const REGISTRATION_RATE_LIMITED = 567;
 export const REGISTRATION_EMAIL_CODE_REJECTED = 562;
@@ -68,6 +70,22 @@ export function managementRegistrationErrorMessage(error: ManagementRequestError
       return '图片验证码错误或已过期，请重新输入';
     default:
       return error.status >= 500 ? '管理服务暂不可用，请稍后重试' : fallback;
+  }
+}
+
+export function parseSavedManagementCredentials(value: string): ManagementCredentials | undefined {
+  if (value.length === 0) {
+    return undefined;
+  }
+  try {
+    const saved = JSON.parse(value) as ManagementCredentials;
+    if (!saved || typeof saved.username !== 'string' || typeof saved.password !== 'string' ||
+      saved.username.trim().length === 0 || saved.password.length === 0) {
+      return undefined;
+    }
+    return { username: saved.username.trim(), password: saved.password };
+  } catch (_) {
+    return undefined;
   }
 }
 
