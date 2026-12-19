@@ -4,8 +4,10 @@ import cn.openp2p.management.ApiException
 import cn.openp2p.management.RegistrationEmailVerification
 import cn.openp2p.management.isRegistrationEmailValid
 import cn.openp2p.management.managementAuthErrorMessage
+import cn.openp2p.management.parseSavedManagementCredentials
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +50,15 @@ class ManagementAuthTest {
         assertEquals("管理账号或密码错误", managementAuthErrorMessage(ApiException("", 401), fallback, login = true))
         assertTrue(ApiException("", 429).rateLimited)
         assertTrue(ApiException("", 200, 567).rateLimited)
+    }
+
+    @Test fun savedCredentialsRequireNonEmptyUsernameAndPassword() {
+        assertNull(parseSavedManagementCredentials("", "secret"))
+        assertNull(parseSavedManagementCredentials("   ", "secret"))
+        assertNull(parseSavedManagementCredentials("user", ""))
+        val saved = parseSavedManagementCredentials(" user ", "secret")
+        assertEquals("user", saved?.username)
+        assertEquals("secret", saved?.password)
     }
 
     @Test fun onlyAnUnauthorizedProfileResponseExpiresTheSavedSession() {

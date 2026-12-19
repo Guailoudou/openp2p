@@ -102,6 +102,8 @@ class SecureCredentialStore private constructor(context: Context) {
     companion object {
         const val CORE_TOKEN = "core.openp2p_token"
         const val MANAGEMENT_PASSWORD = "management.password"
+        const val MANAGEMENT_SAVED_USERNAME = "management.saved_username"
+        const val MANAGEMENT_SAVED_PASSWORD = "management.saved_password"
         const val MANAGEMENT_AUTHORIZATION = "management.authorization"
         const val MANAGEMENT_OPENP2P_TOKEN = "management.openp2p_token"
 

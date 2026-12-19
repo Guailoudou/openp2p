@@ -7,6 +7,12 @@ internal const val MANAGEMENT_SESSION_EXPIRED = "登录凭证无效，请重新�
 
 class CaptchaChallenge(val id: String, val image: String)
 class CaptchaAnswer(val id: String, val code: String)
+class SavedCredentials(val username: String, val password: String)
+internal fun parseSavedManagementCredentials(username: String, password: String): SavedCredentials? {
+    val name = username.trim()
+    if (name.isEmpty() || password.isEmpty()) return null
+    return SavedCredentials(name, password)
+}
 class RegistrationRequest(
     val user: String, val password: String, val phone: String, val email: String,
     val emailCode: String, val captcha: CaptchaAnswer

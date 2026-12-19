@@ -186,6 +186,8 @@
     <string name="username">请输入管理账号</string>
     <string name="password">请输入管理密码</string>
     <string name="sign_in_save">登录</string>
+    <string name="save_credentials">保存账号和密码</string>
+    <string name="save_credentials_hint">下次登录只需输入验证码</string>
     <string name="captcha_code">图片验证码</string>
     <string name="captcha_loading">验证码加载中…</string>
     <string name="captcha_load_failed">验证码加载失败</string>
