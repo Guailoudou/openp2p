@@ -7,7 +7,7 @@ import { OpenP2PController } from '../controller/OpenP2PController';
 import { CoreUiState } from '../model/CoreUiState';
 import { DEFAULT_THEME_COLOR, OpenP2PTheme } from '../model/OpenP2PTheme';
 import { isManagementSessionExpired, MANAGEMENT_SESSION_EXPIRED } from '../model/ManagementAuth';
-import { LoginRequest, RegisterRequest } from '../model/ManagementModels';
+import { LoginRequest, ManagementCredentials, RegisterRequest } from '../model/ManagementModels';
 import { ManagementSession, ManagementSignIn } from '../service/ManagementSession';
 import { AppColorMode, RuntimeStateStore } from '../service/RuntimeStateStore';
 import { DevicePage } from './DevicePage';
@@ -202,10 +202,12 @@ struct Index {
     }
   }
 
-  private async loginManagementAccount(request: LoginRequest): Promise<void> {
+  private async loginManagementAccount(request: LoginRequest, rememberCredentials: boolean): Promise<void> {
     const revision = ++this.managementRevision;
     const signIn = await this.managementSession.login(request);
-    await this.commitManagementSignIn(revision, signIn, request.user, true);
+    const savedCredentials: ManagementCredentials | null = rememberCredentials ?
+      { username: request.user, password: request.password } : null;
+    await this.commitManagementSignIn(revision, signIn, request.user, true, savedCredentials);
     if (revision !== this.managementRevision) {
       throw new Error('本次登录已取消，请重试');
     }
@@ -231,8 +233,11 @@ struct Index {
   }
 
   private commitManagementSignIn(revision: number, signIn: ManagementSignIn, username: string,
-    save: boolean): Promise<void> {
+    save: boolean, savedCredentials?: ManagementCredentials | null): Promise<void> {
     return this.queueManagementChange(revision, async (): Promise<void> => {
+      if (savedCredentials !== undefined) {
+        await this.managementSession.updateSavedCredentials(savedCredentials);
+      }
       if (save) {
         await this.managementSession.saveToken(signIn.token);
       }
@@ -336,7 +341,8 @@ struct Index {
       simulatedLocationEnabled: this.simulatedLocationEnabled,
       pictureInPictureEnabled: this.pictureInPictureEnabled,
       colorMode: this.colorMode,
-      onLoginManagementAccount: (request: LoginRequest): Promise<void> => this.loginManagementAccount(request),
+      onLoginManagementAccount: (request: LoginRequest, rememberCredentials: boolean): Promise<void> =>
+        this.loginManagementAccount(request, rememberCredentials),
       onRegisterManagementAccount: (request: RegisterRequest): Promise<boolean> => this.registerManagementAccount(request),
       onClearManagementSession: (): Promise<void> => this.clearManagementSession(),
       onBackgroundKeepAliveChange: async (enabled: boolean): Promise<boolean> =>
@@ -391,7 +397,8 @@ struct Index {
               onSaveToken: (): void => {
                 this.controller?.saveToken();
               },
-              onLoginManagementAccount: (request: LoginRequest): Promise<void> => this.loginManagementAccount(request),
+              onLoginManagementAccount: (request: LoginRequest, rememberCredentials: boolean): Promise<void> =>
+                this.loginManagementAccount(request, rememberCredentials),
               onRegisterManagementAccount: (request: RegisterRequest): Promise<boolean> =>
                 this.registerManagementAccount(request)
             })

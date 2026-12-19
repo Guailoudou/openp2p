@@ -31,6 +31,7 @@ import cn.openp2p.management.isRegistrationEmailValid
 import cn.openp2p.management.managementAuthErrorMessage
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,11 +69,56 @@ internal class ManagementAuthSheets(
             notice?.let { label(context.getString(it), true) }
             val user = field(context.getString(R.string.username), username)
             val password = field(context.getString(R.string.password), password = true).apply { isSaveEnabled = false }
+            val remember = CheckBox(context).apply {
+                contentDescription = context.getString(R.string.save_credentials)
+                AppearancePreferences.tint(this)
+                isEnabled = false
+            }
+            val rememberText = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.save_credentials)
+                    textSize = 14f
+                    setTextColor(context.color(R.color.text_primary))
+                })
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.save_credentials_hint)
+                    textSize = 12f
+                    setTextColor(context.color(R.color.text_secondary))
+                })
+            }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(remember, LinearLayout.LayoutParams(context.dp(48), context.dp(48)))
+                addView(rememberText, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = context.dp(8) })
             val captcha = CaptchaField(this, scope, session)
             val message = feedback()
             val login = action(context.getString(R.string.sign_in_save)) {}
             val register = secondaryAction(context.getString(R.string.register_account)) { showRegistration() }
+            var loadingCredentials = true
+            login.isEnabled = false
+            scope.launch {
+                val saved = try {
+                    session.loadSavedCredentials()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (!dialog.isShowing) return@launch
+                if (saved != null && user.value().isBlank() && password.value().isEmpty()) {
+                    user.setText(saved.username)
+                    password.setText(saved.password)
+                    remember.isChecked = true
+                }
+                loadingCredentials = false
+                remember.isEnabled = true
+                login.isEnabled = true
+            }
             login.setOnClickListener {
+                if (loadingCredentials) return@setOnClickListener
                 val name = user.value().trim()
                 val secret = password.value()
                 if (name.isEmpty()) {
@@ -89,10 +135,11 @@ internal class ManagementAuthSheets(
                 register.isEnabled = false
                 user.isEnabled = false
                 password.isEnabled = false
+                remember.isEnabled = false
                 captcha.setBusy(true)
                 scope.launch {
                     try {
-                        session.login(name, secret, answer)
+                        session.login(name, secret, answer, remember.isChecked)
                         password.text?.clear()
                         dialog.dismiss()
                         toast(R.string.login_success)
@@ -107,6 +154,7 @@ internal class ManagementAuthSheets(
                             register.isEnabled = true
                             user.isEnabled = true
                             password.isEnabled = true
+                            remember.isEnabled = true
                             captcha.setBusy(false)
                         }
                     }
@@ -298,6 +346,7 @@ private class CaptchaField(form: LinearLayout, private val scope: CoroutineScope
     private val image = ImageView(context).apply {
         contentDescription = context.getString(R.string.captcha_code)
         scaleType = ImageView.ScaleType.FIT_CENTER
+        setBackgroundColor(android.graphics.Color.WHITE)
     }
     private val refresh = form.secondaryAction(context.getString(R.string.captcha_refresh)) { refresh() }.apply {
         contentDescription = context.getString(R.string.captcha_refresh_description)

@@ -2,7 +2,7 @@ import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from
 import { punchPriorityOptionIndex, punchPriorityOptionValue } from '../main/ets/model/PunchPriority';
 import {
   isManagementSessionExpired, isRegistrationRateLimited, ManagementRequestError, managementLoginErrorMessage,
-  managementRegistrationErrorMessage, registrationEmailCodeError
+  managementRegistrationErrorMessage, parseSavedManagementCredentials, registrationEmailCodeError
 } from '../main/ets/model/ManagementAuth';
 
 import { coreStartTimeForState } from '../main/ets/service/CoreStatusStore';
@@ -84,6 +84,15 @@ export default function localUnitTest() {
       expect(isRegistrationRateLimited(new ManagementRequestError(429, 0, ''))).assertTrue();
       expect(isRegistrationRateLimited(new ManagementRequestError(200, 567, ''))).assertTrue();
       expect(isRegistrationRateLimited(new ManagementRequestError(503, 0, ''))).assertFalse();
+    });
+    it('savedCredentialsRequireNonEmptyUsernameAndPassword', 0, () => {
+      expect(parseSavedManagementCredentials('')).assertEqual(undefined);
+      expect(parseSavedManagementCredentials('{')).assertEqual(undefined);
+      expect(parseSavedManagementCredentials('{"username":"","password":"secret"}')).assertEqual(undefined);
+      expect(parseSavedManagementCredentials('{"username":"user","password":""}')).assertEqual(undefined);
+      const saved = parseSavedManagementCredentials('{"username":" user ","password":"secret"}');
+      expect(saved?.username).assertEqual('user');
+      expect(saved?.password).assertEqual('secret');
     });
     it('punchPriorityUsesProtocolValues', 0, () => {
       expect(punchPriorityOptionValue(0)).assertEqual(1);

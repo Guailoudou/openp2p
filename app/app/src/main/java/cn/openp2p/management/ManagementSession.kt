@@ -2,10 +2,12 @@ package cn.openp2p.management
 
 import android.content.Context
 import cn.openp2p.security.SecureCredentialStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class ManagementSession private constructor(context: Context) {
     enum class Status { SIGNED_OUT, SIGNED_IN, EXPIRED }
@@ -48,7 +50,7 @@ class ManagementSession private constructor(context: Context) {
         mutex.withLock { if (attempt == revision) activate(token, loaded, username) }
     }
 
-    suspend fun login(user: String, password: String, captcha: CaptchaAnswer) = mutex.withLock {
+    suspend fun login(user: String, password: String, captcha: CaptchaAnswer, rememberCredentials: Boolean) = mutex.withLock {
         ++revision
         val token = api.login(user, password, captcha)
         val loaded = try {
@@ -57,7 +59,25 @@ class ManagementSession private constructor(context: Context) {
             if (error.sessionExpired) throw ApiException(MANAGEMENT_SESSION_EXPIRED)
             throw error
         }
+        updateSavedCredentials(if (rememberCredentials) parseSavedManagementCredentials(user, password) else null)
         activate(token, loaded, user)
+    }
+
+    suspend fun loadSavedCredentials(): SavedCredentials? = withContext(Dispatchers.IO) {
+        parseSavedManagementCredentials(
+            secureStore.getString(SecureCredentialStore.MANAGEMENT_SAVED_USERNAME),
+            secureStore.getString(SecureCredentialStore.MANAGEMENT_SAVED_PASSWORD)
+        )
+    }
+
+    private fun updateSavedCredentials(credentials: SavedCredentials?) {
+        if (credentials == null) {
+            secureStore.remove(SecureCredentialStore.MANAGEMENT_SAVED_USERNAME)
+            secureStore.remove(SecureCredentialStore.MANAGEMENT_SAVED_PASSWORD)
+        } else {
+            secureStore.putString(SecureCredentialStore.MANAGEMENT_SAVED_USERNAME, credentials.username)
+            secureStore.putString(SecureCredentialStore.MANAGEMENT_SAVED_PASSWORD, credentials.password)
+        }
     }
 
     suspend fun logout() = mutex.withLock { clearSession(Status.SIGNED_OUT) }
@@ -92,6 +112,7 @@ class ManagementSession private constructor(context: Context) {
         secureStore.remove(SecureCredentialStore.MANAGEMENT_AUTHORIZATION)
         secureStore.remove(SecureCredentialStore.MANAGEMENT_PASSWORD)
         secureStore.remove(SecureCredentialStore.MANAGEMENT_OPENP2P_TOKEN)
+        // Saved username and password remain available for the next sign-in after expiry or sign-out.
         api.setToken("")
         username = ""
         profile = UserProfile()

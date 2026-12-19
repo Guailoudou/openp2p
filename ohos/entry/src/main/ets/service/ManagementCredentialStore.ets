@@ -1,8 +1,11 @@
 import { util } from '@kit.ArkTS';
 import { asset } from '@kit.AssetStoreKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { parseSavedManagementCredentials } from '../model/ManagementAuth';
+import { ManagementCredentials } from '../model/ManagementModels';
 
 const LEGACY_CREDENTIAL_ALIAS = 'openp2p_management_credentials';
+const SAVED_CREDENTIALS_ALIAS = 'openp2p_management_saved_credentials';
 const TOKEN_ALIAS = 'openp2p_management_token';
 const ASSET_NOT_FOUND = 24000002;
 const ASSET_ALREADY_EXISTS = 24000003;
@@ -25,6 +28,22 @@ export class ManagementCredentialStore {
       return;
     }
     await this.save(TOKEN_ALIAS, token);
+  }
+
+  async loadSavedCredentials(): Promise<ManagementCredentials | undefined> {
+    return parseSavedManagementCredentials(await this.load(SAVED_CREDENTIALS_ALIAS));
+  }
+
+  async saveSavedCredentials(credentials: ManagementCredentials): Promise<void> {
+    const saved: ManagementCredentials = {
+      username: credentials.username.trim(),
+      password: credentials.password
+    };
+    await this.save(SAVED_CREDENTIALS_ALIAS, JSON.stringify(saved));
+  }
+
+  async clearSavedCredentials(): Promise<void> {
+    await this.remove(SAVED_CREDENTIALS_ALIAS);
   }
 
   private async load(alias: string): Promise<string> {
