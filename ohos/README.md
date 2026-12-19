@@ -587,11 +587,7 @@ ohos/entry/build/default/outputs/default/entry-default-signed.hap
 
 ### 12.3 GitHub Actions 自动构建
 
-`.github/workflows/mobile.yml` 会在 `master` 推送、Pull Request 和手动触发时构建 Android 与 HarmonyOS 产物。HarmonyOS job 固定从 SDL 公共镜像下载 `commandline-tools-linux-x64-6.1.1.280.zip`，并按版本缓存该压缩包；需要在仓库中配置：
-
-- Secret 或 Variable `DEVECO_COMMAND_LINE_TOOLS_SHA256`：上述压缩包的 SHA-256。
-
-不再需要配置 `DEVECO_COMMAND_LINE_TOOLS_URL`。
+`.github/workflows/mobile.yml` 会在 `master` 推送、Pull Request 和手动触发时构建 Android 与 HarmonyOS 产物。HarmonyOS job 固定从 SDL 公共镜像下载 `commandline-tools-linux-x64-6.1.1.280.zip`，在工作流中固定该归档的 SHA-256 进行校验，并通过 GitHub Actions 缓存按版本复用压缩包；不再需要配置 `DEVECO_COMMAND_LINE_TOOLS_URL` 或 `DEVECO_COMMAND_LINE_TOOLS_SHA256`。
 
 Command Line Tools 必须包含 API 24 或更高版本的 HarmonyOS SDK。流水线不会读取或生成签名材料，只上传未签名 HAP、Go SO/H、`libentry.so`、校验记录及符号信息。
 

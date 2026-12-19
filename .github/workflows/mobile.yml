@@ -81,7 +81,7 @@ jobs:
       GOPROXY: https://goproxy.io,direct
       HARMONY_CLI_ARCHIVE: "commandline-tools-linux-x64-6.1.1.280.zip"
       HARMONY_CLI_URL: "https://libsdl.org/harmonyos-devtools/commandline-tools-linux-x64-6.1.1.280.zip"
-      DEVECO_COMMAND_LINE_TOOLS_SHA256: ${{ secrets.DEVECO_COMMAND_LINE_TOOLS_SHA256 || vars.DEVECO_COMMAND_LINE_TOOLS_SHA256 }}
+      HARMONY_CLI_SHA256: "b9caf7b73c541b90e6c8f3c7c3de7f2bea9b35e41e80cd3525f2f759ebf16cf4"
     steps:
       - uses: actions/checkout@v6
 
@@ -109,17 +109,11 @@ jobs:
 
       - name: Install HarmonyOS Command Line Tools
         run: |
-          if [[ -z "$DEVECO_COMMAND_LINE_TOOLS_SHA256" ]]; then
-            echo "::error::Configure DEVECO_COMMAND_LINE_TOOLS_SHA256 as a repository secret or variable."
-            exit 1
-          fi
-
           ARCHIVE="$RUNNER_TEMP/$HARMONY_CLI_ARCHIVE"
           if [[ "${{ steps.harmony-cli-cache.outputs.cache-hit }}" != "true" ]]; then
             curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 5 "$HARMONY_CLI_URL" -o "$ARCHIVE"
           fi
-          echo "Computed CLI archive SHA-256: $(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
-          echo "$DEVECO_COMMAND_LINE_TOOLS_SHA256  $ARCHIVE" | sha256sum -c -
+          echo "$HARMONY_CLI_SHA256  $ARCHIVE" | sha256sum -c -
 
           DEST="$RUNNER_TEMP/deveco"
           mkdir -p "$DEST"
