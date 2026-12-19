@@ -602,7 +602,7 @@ ohos/entry/build/default/intermediates/libs/default/arm64-v8a/
 └── libc++_shared.so
 ```
 
-重点确认 `libopenp2p_ohos.so` 的文件大小和 SHA-256 与刚复制到 `entry/libs/arm64-v8a` 的文件一致。若不一致，通常是旧的构建缓存仍在生效。
+重点确认 `libopenp2p_ohos.so` 的文件大小和 SHA-256 与刚复制到 `entry/libs/arm64-v8a` 的文件一致。若不一致，通常是旧的构建缓存仍在生效。GitHub Actions 的 release 构建会经过 `DoNativeStrip` 裁剪 HAP 内动态库，因此流水线改为校验 HAP 内 `.so` 的 AArch64 ELF 架构、动态依赖和导出符号；单独上传的 `openp2p-harmonyos-go-core` artifact 保留未二次裁剪的 Go 构建产物及校验文件。
 
 替换 SO 后应重新构建 HAP，并重新安装到设备。仅替换开发机文件不会改变设备上已经安装的应用。
 

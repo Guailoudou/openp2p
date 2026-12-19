@@ -266,7 +266,18 @@ jobs:
           unzip -q "$HAP" -d "$RUNNER_TEMP/hap-content"
           PACKAGED_SO="$(find "$RUNNER_TEMP/hap-content" -name libopenp2p_ohos.so -print -quit)"
           test -n "$PACKAGED_SO"
-          cmp ../artifacts/harmonyos/libopenp2p_ohos.so "$PACKAGED_SO"
+          # Release packaging runs DoNativeStrip, so verify the packaged core by ELF metadata and exported symbols.
+          file "$PACKAGED_SO"
+          readelf -h "$PACKAGED_SO" | tee "$RUNNER_TEMP/packaged-elf-header.txt"
+          grep -q 'Machine:.*AArch64' "$RUNNER_TEMP/packaged-elf-header.txt"
+          readelf -d "$PACKAGED_SO" | tee "$RUNNER_TEMP/packaged-dynamic-section.txt"
+          ! grep -Eq 'libc\.so\.6|ld-linux-aarch64' "$RUNNER_TEMP/packaged-dynamic-section.txt"
+          nm -D --defined-only "$PACKAGED_SO" | tee "$RUNNER_TEMP/packaged-symbols.txt"
+          for symbol in OpenP2PStart OpenP2PStartWithNode OpenP2PStop OpenP2PGetStatus OpenP2PGetLastError OpenP2PGetSDWANConfig OpenP2PGetNodeName OpenP2PGetHealth OpenP2PReadTun OpenP2PWriteTun OpenP2PIsRunning; do
+            grep -Eq " T ${symbol}$" "$RUNNER_TEMP/packaged-symbols.txt"
+          done
+          cp "$RUNNER_TEMP/packaged-elf-header.txt" "$RUNNER_TEMP/packaged-dynamic-section.txt" \
+            "$RUNNER_TEMP/packaged-symbols.txt" ../artifacts/harmonyos/
           cp "$HAP" ../artifacts/harmonyos/
 
           LIBENTRY="$(find entry/build/default/intermediates -name libentry.so -print -quit)"
