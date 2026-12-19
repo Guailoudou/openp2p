@@ -204,13 +204,62 @@ jobs:
           sha256sum "$SO" "$HEADER" > artifacts/harmonyos/SHA256SUMS
           cp "$SO" "$HEADER" ohos/entry/libs/arm64-v8a/
 
+      - name: Upload HarmonyOS Go core artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openp2p-harmonyos-go-core
+          path: |
+            artifacts/harmonyos/libopenp2p_ohos.so
+            artifacts/harmonyos/libopenp2p_ohos.h
+            artifacts/harmonyos/SHA256SUMS
+            artifacts/harmonyos/elf-header.txt
+            artifacts/harmonyos/dynamic-section.txt
+            artifacts/harmonyos/exported-symbols.txt
+            artifacts/harmonyos/tls-relocations.txt
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build unsigned HarmonyOS HAP
         working-directory: ohos
         run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          profile = Path("build-profile.json5")
+          text = profile.read_text(encoding="utf-8")
+
+          if not re.search(r'"signingConfigs"\s*:\s*\[\s*\]', text):
+              text, count = re.subn(
+                  r'("signingConfigs"\s*:\s*)\[[\s\S]*?\n\s*\]',
+                  r'\1[]',
+                  text,
+                  count=1,
+              )
+              if count != 1:
+                  raise SystemExit("Unable to strip signingConfigs from build-profile.json5")
+
+          text = re.sub(
+              r'^[ \t]*"signingConfig"\s*:\s*"[^"]*"\s*,?[ \t]*\n',
+              '',
+              text,
+              flags=re.M,
+          )
+
+          if (not re.search(r'"signingConfigs"\s*:\s*\[\s*\]', text) or
+                  re.search(r'"signingConfig"\s*:', text) or
+                  "Guail" in text or "huawei_sign" in text):
+              raise SystemExit("Local signing configuration remains in build-profile.json5")
+
+          profile.write_text(text, encoding="utf-8")
+          PY
+
           ohpm install --all
           (cd entry && ohpm install --all)
           hvigorw clean --no-daemon
-          hvigorw assembleHap --mode module -p product=default -p module=entry@default -p buildMode=release --no-daemon
+          hvigorw assembleHap --mode module -p product=default -p module=entry@default \
+            -p buildMode=release --no-daemon
 
           HAP="$(find entry/build/default/outputs/default -name '*-unsigned.hap' -print -quit)"
           test -n "$HAP" && test -s "$HAP"

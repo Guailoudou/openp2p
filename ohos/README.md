@@ -589,7 +589,7 @@ ohos/entry/build/default/outputs/default/entry-default-signed.hap
 
 `.github/workflows/mobile.yml` 会在 `master` 推送、Pull Request 和手动触发时构建 Android 与 HarmonyOS 产物。HarmonyOS job 固定从 SDL 公共镜像下载 `commandline-tools-linux-x64-6.1.1.280.zip`，在工作流中固定该归档的 SHA-256 进行校验，并通过 GitHub Actions 缓存按版本复用压缩包；不再需要配置 `DEVECO_COMMAND_LINE_TOOLS_URL` 或 `DEVECO_COMMAND_LINE_TOOLS_SHA256`。
 
-Command Line Tools 必须包含 API 24 或更高版本的 HarmonyOS SDK。流水线不会读取或生成签名材料，只上传未签名 HAP、Go SO/H、`libentry.so`、校验记录及符号信息。
+Command Line Tools 必须包含 API 24 或更高版本的 HarmonyOS SDK。流水线会在临时工作区清空 `build-profile.json5` 中的本机签名配置，使签名任务自动跳过，因此不会读取或生成签名材料，只上传未签名 HAP、Go SO/H、`libentry.so`、校验记录及符号信息。Go 核心同时单独上传为 `openp2p-harmonyos-go-core` artifact，并包含在汇总的 `openp2p-harmonyos-arm64` artifact 中。
 
 ## 13. 检查 HAP 是否包含正确动态库
 
