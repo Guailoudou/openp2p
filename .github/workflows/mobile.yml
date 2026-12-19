@@ -118,6 +118,7 @@ jobs:
           if [[ "${{ steps.harmony-cli-cache.outputs.cache-hit }}" != "true" ]]; then
             curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 5 "$HARMONY_CLI_URL" -o "$ARCHIVE"
           fi
+          echo "Computed CLI archive SHA-256: $(sha256sum "$ARCHIVE" | cut -d' ' -f1)"
           echo "$DEVECO_COMMAND_LINE_TOOLS_SHA256  $ARCHIVE" | sha256sum -c -
 
           DEST="$RUNNER_TEMP/deveco"
