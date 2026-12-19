@@ -6,10 +6,12 @@ plugins {
 android {
     signingConfigs {
         release {
-            storeFile file('C:\\work\\src\\openp2p-client\\app\\openp2p.jks')
-            storePassword 'YOUR-PASSWORD'
-            keyAlias 'openp2p.keys'
-            keyPassword 'YOUR-PASSWORD'
+            if (System.getenv("CI") != "true") {
+                storeFile file('C:\\work\\src\\openp2p-client\\app\\openp2p.jks')
+                storePassword 'YOUR-PASSWORD'
+                keyAlias 'openp2p.keys'
+                keyPassword 'YOUR-PASSWORD'
+            }
         }
     }
     compileSdkVersion 31
