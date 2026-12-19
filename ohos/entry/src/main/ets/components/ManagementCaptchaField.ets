@@ -70,6 +70,7 @@ export struct ManagementCaptchaField {
           ForEach([this.state.challenge], (challenge: ManagementCaptcha) => {
             Image(challenge.image)
               .width(112).height(48).objectFit(ImageFit.Contain)
+              .backgroundColor('#FFFFFF')
               .accessibilityText('图片验证码')
               .onError((): void => {
                 if (challenge.id === this.state.challenge.id && !this.disabled) {

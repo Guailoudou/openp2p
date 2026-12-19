@@ -346,6 +346,7 @@ private class CaptchaField(form: LinearLayout, private val scope: CoroutineScope
     private val image = ImageView(context).apply {
         contentDescription = context.getString(R.string.captcha_code)
         scaleType = ImageView.ScaleType.FIT_CENTER
+        setBackgroundColor(android.graphics.Color.WHITE)
     }
     private val refresh = form.secondaryAction(context.getString(R.string.captcha_refresh)) { refresh() }.apply {
         contentDescription = context.getString(R.string.captcha_refresh_description)
