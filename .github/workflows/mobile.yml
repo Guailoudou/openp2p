@@ -79,7 +79,8 @@ jobs:
     env:
       GOTOOLCHAIN: local
       GOPROXY: https://goproxy.io,direct
-      DEVECO_COMMAND_LINE_TOOLS_URL: ${{ secrets.DEVECO_COMMAND_LINE_TOOLS_URL || vars.DEVECO_COMMAND_LINE_TOOLS_URL }}
+      HARMONY_CLI_ARCHIVE: "commandline-tools-linux-x64-6.1.1.280.zip"
+      HARMONY_CLI_URL: "https://libsdl.org/harmonyos-devtools/commandline-tools-linux-x64-6.1.1.280.zip"
       DEVECO_COMMAND_LINE_TOOLS_SHA256: ${{ secrets.DEVECO_COMMAND_LINE_TOOLS_SHA256 || vars.DEVECO_COMMAND_LINE_TOOLS_SHA256 }}
     steps:
       - uses: actions/checkout@v6
@@ -99,17 +100,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y binutils clang cmake file libgl1-mesa-dev lld ninja-build unzip
 
+      - name: Restore cached HarmonyOS Command Line Tools
+        id: harmony-cli-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/commandline-tools-linux-x64-6.1.1.280.zip
+          key: harmony-cli-${{ runner.os }}-${{ runner.arch }}-6.1.1.280
+
       - name: Install HarmonyOS Command Line Tools
         run: |
-          if [[ -z "$DEVECO_COMMAND_LINE_TOOLS_URL" || -z "$DEVECO_COMMAND_LINE_TOOLS_SHA256" ]]; then
-            echo "::error::Configure DEVECO_COMMAND_LINE_TOOLS_URL and DEVECO_COMMAND_LINE_TOOLS_SHA256 as repository secrets or variables."
+          if [[ -z "$DEVECO_COMMAND_LINE_TOOLS_SHA256" ]]; then
+            echo "::error::Configure DEVECO_COMMAND_LINE_TOOLS_SHA256 as a repository secret or variable."
             exit 1
           fi
 
-          ARCHIVE="$RUNNER_TEMP/command-line-tools.zip"
-          DEST="$RUNNER_TEMP/deveco"
-          curl -fL --retry 3 --retry-delay 5 "$DEVECO_COMMAND_LINE_TOOLS_URL" -o "$ARCHIVE"
+          ARCHIVE="$RUNNER_TEMP/$HARMONY_CLI_ARCHIVE"
+          if [[ "${{ steps.harmony-cli-cache.outputs.cache-hit }}" != "true" ]]; then
+            curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 5 "$HARMONY_CLI_URL" -o "$ARCHIVE"
+          fi
           echo "$DEVECO_COMMAND_LINE_TOOLS_SHA256  $ARCHIVE" | sha256sum -c -
+
+          DEST="$RUNNER_TEMP/deveco"
           mkdir -p "$DEST"
           unzip -q "$ARCHIVE" -d "$DEST"
 
@@ -121,6 +132,13 @@ jobs:
           echo "OHOS_NATIVE_ROOT=$CLT_ROOT/sdk/default/openharmony/native" >> "$GITHUB_ENV"
           echo "$CLT_ROOT/bin" >> "$GITHUB_PATH"
           echo "$CLT_ROOT/tool/node/bin" >> "$GITHUB_PATH"
+
+      - name: Save cached HarmonyOS Command Line Tools
+        if: steps.harmony-cli-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/commandline-tools-linux-x64-6.1.1.280.zip
+          key: harmony-cli-${{ runner.os }}-${{ runner.arch }}-6.1.1.280
 
       - name: Verify HarmonyOS tools
         run: |
