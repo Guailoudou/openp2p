@@ -726,16 +726,16 @@ class MainActivity : AppCompatActivity() {
             addView(settingsCard(
                 getString(R.string.management_account),
                 if (session.username.isNotBlank()) "${session.username} · ${getString(if (session.authenticated) R.string.account_signed_in else R.string.account_signed_out)}" else getString(R.string.account_description),
-                android.R.drawable.ic_menu_myplaces
+                R.drawable.ic_account
             ) { showManagementAccount() })
             addView(settingsCard(
                 getString(R.string.background_keep_alive),
-                getString(R.string.android_background_keep_alive_description), android.R.drawable.ic_lock_lock
+                getString(R.string.android_background_keep_alive_description), R.drawable.ic_lock
             ) { showBackgroundHelp() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(settingsCard(getString(R.string.appearance_settings)) {
+            addView(settingsCard(getString(R.string.appearance_settings), icon = R.drawable.ic_palette) {
                 showAppearanceSettings()
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(settingsCard(getString(R.string.about), getString(R.string.about_information), android.R.drawable.ic_dialog_info) {
+            addView(settingsCard(getString(R.string.about), getString(R.string.about_information), R.drawable.ic_info) {
                 showAbout()
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
