@@ -67,13 +67,13 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
             textSize = 30f
             setTextColor(activity.color(R.color.text_primary))
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(20), activity.dp(16), 0)
+            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.resources.getDimensionPixelSize(R.dimen.page_vertical_margin), activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(6))
         })
         header.addView(TextView(activity).apply {
             text = activity.getString(R.string.network_subtitle)
             textSize = 14f
             setTextColor(activity.color(R.color.text_secondary))
-            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(4), activity.dp(16), activity.dp(12))
+            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), 0, activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(16))
         })
         body.orientation = LinearLayout.VERTICAL
         body.setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), 0, activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(128))
@@ -241,7 +241,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
             }
             config.nodes.forEach { member ->
                 val device = devices.firstOrNull { it.name == member.name }
-                val memberCard = activity.card {
+                val memberCard = activity.card(R.color.surface_subtle) {
                     val header = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                     header.addView(TextView(activity).apply {
                         text = member.name; textSize = 16f; setTypeface(typeface, Typeface.BOLD); setTextColor(activity.color(R.color.text_primary))
@@ -307,6 +307,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
                 text = label
                 minWidth = activity.dp(72)
                 minimumWidth = activity.dp(72)
+                cornerRadius = 0
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(activity.color(color))
                 setOnClickListener { action() }
@@ -391,7 +392,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
                             tunnels.sectionHeader(activity.getString(R.string.member_tunnels), apps.length().toString())
                             for (index in 0 until apps.length()) {
                                 val tunnel = apps.optJSONObject(index) ?: continue
-                                tunnels.addView(activity.card {
+                                tunnels.addView(activity.card(R.color.surface_subtle) {
                                     val header = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                                     header.addView(TextView(activity).apply {
                                         text = tunnel.optString("peerNode").ifBlank { activity.getString(R.string.unknown_device) }

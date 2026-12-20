@@ -346,19 +346,43 @@ private class CaptchaField(form: LinearLayout, private val scope: CoroutineScope
     private val image = ImageView(context).apply {
         contentDescription = context.getString(R.string.captcha_code)
         scaleType = ImageView.ScaleType.FIT_CENTER
-        setBackgroundColor(android.graphics.Color.WHITE)
+        setPadding(context.dp(6), context.dp(4), context.dp(6), context.dp(4))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(android.graphics.Color.WHITE)
+            cornerRadius = context.dp(12).toFloat()
+            setStroke(context.dp(1), context.color(R.color.border_default))
+        }
+        setOnClickListener { refresh() }
     }
-    private val refresh = form.secondaryAction(context.getString(R.string.captcha_refresh)) { refresh() }.apply {
+    private val refresh = com.google.android.material.button.MaterialButton(context).apply {
+        text = context.getString(R.string.captcha_refresh)
         contentDescription = context.getString(R.string.captcha_refresh_description)
+        cornerRadius = context.dp(14)
+        minHeight = context.dp(48)
+        setTextColor(context.color(R.color.brand_primary))
+        backgroundTintList = android.content.res.ColorStateList.valueOf(AppearancePreferences.softColor(context))
+        strokeWidth = 0
+        setOnClickListener { refresh() }
     }
-    private val status = form.feedback()
-    private val input = form.field(context.getString(R.string.captcha_code)).apply { limitCode(5) }
+    private val status: TextView
+    private val input: TextInputEditText
     private var challenge: CaptchaChallenge? = null
     private var loading = false
     private var busy = false
 
     init {
-        form.addView(image, form.indexOfChild(refresh), LinearLayout.LayoutParams(-1, context.dp(48)))
+        val captchaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(image, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { rightMargin = context.dp(10) })
+            addView(refresh, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, context.dp(48)))
+        }
+        form.addView(captchaRow, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = context.dp(4)
+            bottomMargin = context.dp(8)
+        })
+        status = form.feedback()
+        input = form.field(context.getString(R.string.captcha_code)).apply { limitCode(5) }
         refresh()
     }
 
@@ -366,6 +390,7 @@ private class CaptchaField(form: LinearLayout, private val scope: CoroutineScope
         busy = value
         input.isEnabled = !busy && challenge != null
         refresh.isEnabled = !busy && !loading
+        image.isEnabled = !busy && !loading
     }
 
     fun answer(): CaptchaAnswer? {

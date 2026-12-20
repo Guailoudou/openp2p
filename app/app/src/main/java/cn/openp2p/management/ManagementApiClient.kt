@@ -69,7 +69,7 @@ class ManagementApiClient(private val onSessionExpired: suspend (() -> Boolean) 
     }
 
     suspend fun sdwan(): SdwanConfig {
-        val root = request("/api/v1/sdwans/", "GET")
+        val root = request("/api/v1/sdwans", "GET")
         val result = SdwanConfig(
             root.optString("gateway", "10.0.0.0/24"), root.optString("mode", "fullmesh"),
             root.optString("centralNode"), root.optInt("forceRelay"), root.optInt("punchPriority"),

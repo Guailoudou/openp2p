@@ -40,7 +40,6 @@ import cn.openp2p.management.MANAGEMENT_SESSION_EXPIRED
 import cn.openp2p.management.ManagementSession
 import cn.openp2p.security.SecureCredentialStore
 import cn.openp2p.security.tokenValidationError
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -57,7 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pager: ViewPager
     private val pageHosts = mutableMapOf<Int, FrameLayout>()
     private fun tabIds() = if (managedNavigation) listOf(HOME, DEVICES, NETWORK, LOGS) else listOf(HOME, LOGS)
-    private lateinit var navigation: BottomNavigationView
+    private lateinit var navigation: FloatingTabBar
     private lateinit var coreButton: MaterialButton
     private lateinit var miniBar: LinearLayout
     private lateinit var miniBarHost: FrameLayout
@@ -71,7 +70,6 @@ class MainActivity : AppCompatActivity() {
     private var rebuildingNavigation = false
     private var tokenDraft: String? = null
     private var lastShownTab: Int? = null
-    private var pendingPageDirection = 0
     private var navigationInitialized = false
     private var miniBarWidthAnimator: ValueAnimator? = null
     private var lastCoreRunning: Boolean? = null
@@ -115,7 +113,9 @@ class MainActivity : AppCompatActivity() {
                 override fun isViewFromObject(view: View, item: Any) = view === item
                 override fun getItemPosition(item: Any) = POSITION_NONE
                 override fun instantiateItem(container: android.view.ViewGroup, position: Int): Any {
-                    val host = pageHosts.getOrPut(tabIds()[position]) { FrameLayout(this@MainActivity) }
+                    val tabId = tabIds()[position]
+                    val host = pageHosts.getOrPut(tabId) { FrameLayout(this@MainActivity) }
+                    ensurePagePopulated(tabId, host)
                     (host.parent as? android.view.ViewGroup)?.removeView(host)
                     container.addView(host)
                     return host
@@ -125,23 +125,32 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                    if (!rebuildingNavigation) {
+                        navigation.setScrollPosition(position + positionOffset)
+                    }
+                }
                 override fun onPageSelected(position: Int) {
                     val tab = tabIds().getOrNull(position) ?: return
-                    if (!rebuildingNavigation && selected != tab) navigation.selectedItemId = tab
+                    if (!rebuildingNavigation && (selected != tab || lastShownTab != tab)) {
+                        selected = tab
+                        navigation.setSelected(tab, animate = true)
+                        showSelected()
+                    }
                 }
             })
         }
-        navigation = BottomNavigationView(this).apply {
-            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            ViewCompat.setElevation(this, 0f)
-            itemIconTintList = AppearancePreferences.navigationTint(this@MainActivity)
-            itemTextColor = AppearancePreferences.navigationTint(this@MainActivity)
-            labelVisibilityMode = com.google.android.material.bottomnavigation.LabelVisibilityMode.LABEL_VISIBILITY_LABELED
-            setOnNavigationItemSelectedListener { item ->
-                selected = item.itemId
-                pager.setCurrentItem(tabIds().indexOf(selected).coerceAtLeast(0), false)
-                showSelected()
-                true
+        navigation = FloatingTabBar(this).apply {
+            setOnTabSelectedListener { tabId ->
+                val targetIndex = tabIds().indexOf(tabId).coerceAtLeast(0)
+                selected = tabId
+                setSelected(tabId, animate = true)
+                if (pager.currentItem != targetIndex) {
+                    pager.setCurrentItem(targetIndex, true)
+                } else {
+                    animateIndicatorTo(tabId)
+                    if (lastShownTab != tabId) showSelected()
+                }
             }
         }
         coreButton = MaterialButton(this).apply {
@@ -293,19 +302,16 @@ class MainActivity : AppCompatActivity() {
             miniBar.requestLayout()
             navigationInitialized = true
         }
-        navigation.menu.clear()
-        navigation.menu.add(0, HOME, 0, R.string.nav_home).setIcon(R.drawable.ic_home)
+        val items = mutableListOf(FloatingTabItem(HOME, R.string.nav_home, R.drawable.ic_home))
         if (managed) {
-            navigation.menu.add(0, DEVICES, 1, R.string.nav_devices).setIcon(R.drawable.ic_devices)
-            navigation.menu.add(0, NETWORK, 2, R.string.nav_network).setIcon(R.drawable.ic_hotspot)
+            items += FloatingTabItem(DEVICES, R.string.nav_devices, R.drawable.ic_devices)
+            items += FloatingTabItem(NETWORK, R.string.nav_network, R.drawable.ic_hotspot)
         }
-        navigation.menu.add(0, LOGS, 3, R.string.nav_logs).setIcon(R.drawable.ic_logs)
-        selected = if (navigation.menu.findItem(old) != null) old else HOME
-        navigation.selectedItemId = selected
+        items += FloatingTabItem(LOGS, R.string.nav_logs, R.drawable.ic_logs)
+        selected = if (items.any { it.id == old }) old else HOME
+        navigation.setItems(items, selected)
         pager.setCurrentItem(tabIds().indexOf(selected).coerceAtLeast(0), false)
         rebuildingNavigation = false
-        navigation.itemIconTintList = AppearancePreferences.navigationTint(this)
-        navigation.itemTextColor = AppearancePreferences.navigationTint(this)
     }
 
     private fun animateMiniBarWidth(target: Int) {
@@ -332,20 +338,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSelected() {
-        val previousTab = lastShownTab
-        lastShownTab = selected
-        val ids = tabIds()
-        val fromIndex = previousTab?.let(ids::indexOf) ?: -1
-        val toIndex = ids.indexOf(selected)
-        pendingPageDirection = when {
-            previousTab == null || previousTab == selected -> 0
-            fromIndex >= 0 && toIndex >= 0 -> if (toIndex > fromIndex) 1 else -1
-            else -> 1
-        }
-        content = pageHosts.getOrPut(selected) { FrameLayout(this) }
-        logHandler.removeCallbacksAndMessages(null)
-        when (selected) {
+    private fun ensurePagePopulated(tabId: Int, host: FrameLayout) {
+        if (host.childCount > 0) return
+        val previousContent = content
+        content = host
+        when (tabId) {
             HOME -> showHome()
             DEVICES -> {
                 val screen = deviceScreen ?: DeviceScreen(this, session).also { deviceScreen = it }
@@ -355,13 +352,30 @@ class MainActivity : AppCompatActivity() {
                 val screen = networkScreen ?: NetworkScreen(this, session, retainedNetwork).also { networkScreen = it }
                 setPage(screen.view)
             }
-            LOGS -> showLogs()
+            LOGS -> showLogs(startPolling = selected == LOGS)
+        }
+        content = previousContent
+    }
+
+    private fun showSelected() {
+        lastShownTab = selected
+        content = pageHosts.getOrPut(selected) { FrameLayout(this) }
+        logHandler.removeCallbacksAndMessages(null)
+        when (selected) {
+            HOME -> showHome()
+            DEVICES -> {
+                val screen = deviceScreen ?: DeviceScreen(this, session).also { deviceScreen = it }
+                if (content.childCount == 0 || content.getChildAt(0) !== screen.view) setPage(screen.view)
+            }
+            NETWORK -> {
+                val screen = networkScreen ?: NetworkScreen(this, session, retainedNetwork).also { networkScreen = it }
+                if (content.childCount == 0 || content.getChildAt(0) !== screen.view) setPage(screen.view)
+            }
+            LOGS -> showLogs(startPolling = true)
         }
     }
 
     private fun setPage(view: View) {
-        val direction = pendingPageDirection
-        pendingPageDirection = 0
         view.animate().cancel()
         view.alpha = 1f
         view.translationX = 0f
@@ -372,16 +386,6 @@ class MainActivity : AppCompatActivity() {
             content.removeViewAt(0)
         }
         content.addView(view, FrameLayout.LayoutParams(-1, -1))
-        if (direction != 0) {
-            view.alpha = 0f
-            view.translationX = dp(18).toFloat() * direction
-            view.animate()
-                .alpha(1f)
-                .translationX(0f)
-                .setDuration(220L)
-                .setInterpolator(DecelerateInterpolator(1.8f))
-                .start()
-        }
     }
 
     private fun showHome() {
@@ -637,24 +641,56 @@ class MainActivity : AppCompatActivity() {
     private fun coreToken(preferences: android.content.SharedPreferences): String =
         secureStore.migrateLegacy(preferences, OpenP2PService.KEY_TOKEN, SecureCredentialStore.CORE_TOKEN)
 
-    private fun showLogs() {
-        val (page, body) = page(getString(R.string.nav_logs), subtitle = getString(R.string.logs_subtitle), scrollHeader = false)
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val export = MaterialButton(this).apply { text = getString(R.string.export_logs); minWidth = 0 }
-        controls.addView(export); body.addView(controls)
-        val logScroll = ScrollView(this)
+    private fun showLogs(startPolling: Boolean = true) {
+        val export = MaterialButton(this).apply {
+            text = getString(R.string.export_logs)
+            textSize = 14f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            cornerRadius = dp(19)
+            setPadding(dp(16), 0, dp(16), 0)
+            setTextColor(color(R.color.brand_primary))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(AppearancePreferences.softColor(this@MainActivity))
+            strokeWidth = 0
+            layoutParams = LinearLayout.LayoutParams(-2, dp(38))
+        }
+        val (page, body) = page(
+            getString(R.string.nav_logs),
+            subtitle = getString(R.string.logs_subtitle),
+            scrollHeader = false,
+            trailingAction = export,
+            fillBody = true
+        )
+        val logContainer = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(color(R.color.log_surface))
+                cornerRadius = dp(16).toFloat()
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                val radius = dp(16).toFloat()
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radius)
+                    }
+                }
+                clipToOutline = true
+            }
+        }
+        val logScroll = ScrollView(this).apply { isFillViewport = true }
         val text = TextView(this).apply {
             textSize = 12f
             setTextColor(color(R.color.log_text))
-            setBackgroundColor(color(R.color.log_surface))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
             setLineSpacing(dp(2).toFloat(), 1f)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
-        logScroll.addView(text)
-        val logHeight = (resources.configuration.screenHeightDp - 260).coerceAtLeast(120)
-        body.addView(logScroll, LinearLayout.LayoutParams(-1, dp(logHeight)))
+        logScroll.addView(text, FrameLayout.LayoutParams(-1, -2))
+        logContainer.addView(logScroll, FrameLayout.LayoutParams(-1, -1))
+        body.addView(logContainer, LinearLayout.LayoutParams(-1, 0, 1f))
         export.setOnClickListener {
             runCatching {
                 val file = Logger.createExportFile(this)
@@ -687,14 +723,16 @@ class MainActivity : AppCompatActivity() {
                 if (latest.isBlank()) {
                     text.text = "${getString(R.string.logs_empty)}\n\n${getString(R.string.logs_empty_description)}"
                     text.setTextColor(color(R.color.text_secondary))
-                    text.setBackgroundColor(color(R.color.surface_page))
-                    text.gravity = Gravity.CENTER_HORIZONTAL
+                    (logContainer.background as? android.graphics.drawable.GradientDrawable)?.setColor(color(R.color.surface_card))
+                    text.gravity = Gravity.CENTER
                 } else {
                     text.setTextColor(color(R.color.log_text))
-                    text.setBackgroundColor(color(R.color.log_surface))
+                    (logContainer.background as? android.graphics.drawable.GradientDrawable)?.setColor(color(R.color.log_surface))
                     text.gravity = Gravity.START
                 }
-                logHandler.postDelayed(this, 1000)
+                if (startPolling && selected == LOGS) {
+                    logHandler.postDelayed(this, 1000)
+                }
             }
         }
         update.run()
@@ -702,7 +740,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettings() {
-        bottomSheet(getString(R.string.settings), large = true) { _ ->
+        bottomSheet(getString(R.string.settings), large = true, surfaceColor = R.color.surface_page) { _ ->
             fun settingsCard(title: String, subtitle: String? = null, icon: Int = R.drawable.ic_settings, action: () -> Unit): MaterialCardView = card {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

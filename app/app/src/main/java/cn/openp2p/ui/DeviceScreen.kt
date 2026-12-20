@@ -52,14 +52,14 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             textSize = 30f
             setTextColor(activity.color(R.color.text_primary))
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(20), activity.dp(16), activity.dp(8))
+            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.resources.getDimensionPixelSize(R.dimen.page_vertical_margin), activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(6))
         }
         header.addView(title)
         header.addView(TextView(activity).apply {
             text = activity.getString(R.string.devices_subtitle)
             textSize = 14f
             setTextColor(activity.color(R.color.text_secondary))
-            setPadding(activity.dp(20), 0, activity.dp(20), activity.dp(20))
+            setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), 0, activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(16))
         })
         list.orientation = LinearLayout.VERTICAL
         list.setPadding(activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), 0, activity.resources.getDimensionPixelSize(R.dimen.page_horizontal_margin), activity.dp(128))
@@ -212,6 +212,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
                 text = label
                 minWidth = activity.dp(72)
                 minimumWidth = activity.dp(72)
+                cornerRadius = 0
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(activity.color(color))
                 setOnClickListener { action() }
@@ -330,7 +331,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             action(activity.getString(R.string.new_mapping)) { dialog.dismiss(); editMapping(device, null) }
             if (mappings.isEmpty()) emptyState(activity.getString(R.string.no_mappings), activity.getString(R.string.no_mappings))
             mappings.forEach { mapping ->
-                addView(activity.card {
+                addView(activity.card(R.color.surface_subtle) {
                     val mappingBody = this
                     val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                     row.addView(TextView(activity).apply { text = mapping.appName.ifBlank { activity.getString(R.string.unnamed_mapping) }; setTextColor(activity.color(R.color.text_primary)); textSize = 16f; setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -358,7 +359,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
                                     text = activity.getString(if (checked) R.string.enabled else R.string.disabled)
                                     val updated = mappingStatus(mapping)
                                     statusLabel.text = updated.first
-                                    statusLabel.setTextColor(activity.color(updated.second.color))
+                                    statusLabel.applyStatusStyle(updated.second)
                                 } catch (e: Exception) {
                                     isChecked = mapping.enabled
                                     view.toast(e.message ?: activity.getString(R.string.operation_failed))
@@ -368,14 +369,14 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
                     }
                     addView(switch)
                     val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                    actions.addView(MaterialButton(activity).apply { text = activity.getString(R.string.edit); setOnClickListener { dialog.dismiss(); editMapping(device, mapping) } }, LinearLayout.LayoutParams(0, activity.dp(48), 1f))
-                    actions.addView(MaterialButton(activity).apply { text = activity.getString(R.string.delete); setTextColor(activity.color(R.color.state_error)); setOnClickListener {
+                    actions.addView(MaterialButton(activity).apply { text = activity.getString(R.string.edit); setTextColor(activity.color(R.color.brand_primary)); backgroundTintList = ColorStateList.valueOf(AppearancePreferences.softColor(activity)); setOnClickListener { dialog.dismiss(); editMapping(device, mapping) } }, LinearLayout.LayoutParams(0, activity.dp(44), 1f).apply { rightMargin = activity.dp(6) })
+                    actions.addView(MaterialButton(activity).apply { text = activity.getString(R.string.delete); setTextColor(activity.color(R.color.state_error)); backgroundTintList = ColorStateList.valueOf((activity.color(R.color.state_error) and 0x00FFFFFF) or 0x1A000000); setOnClickListener {
                         runApi(device, activity.getString(R.string.mapping_deleted), { session.api.deleteMapping(device, mapping) }) {
                             currentMappings = currentMappings.filter { it !== mapping }
                             val card = mappingBody.parent as View
                             (card.parent as? android.view.ViewGroup)?.removeView(card)
                         }
-                    } }, LinearLayout.LayoutParams(0, activity.dp(48), 1f))
+                    } }, LinearLayout.LayoutParams(0, activity.dp(44), 1f).apply { leftMargin = activity.dp(6) })
                     addView(actions)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
             }
@@ -402,7 +403,10 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
                 else devices.firstOrNull { it.name == value.peerNode } ?: Device(name = value.peerNode)
             if (old == null && value.dstPort == 0) value.dstPort = if (peer?.os?.contains("windows", true) == true) 3389 else 22
             lateinit var destinationPort: android.widget.EditText
-            val peerButton = secondaryAction("${activity.getString(R.string.remote_device)} · ${peer?.name ?: activity.getString(R.string.select_value)}") {}
+            fun peerLabel(target: Device?): String = target?.let {
+                it.name + if (it.active) "" else " (${activity.getString(R.string.offline)})"
+            } ?: activity.getString(R.string.select_value)
+            val peerButton = secondaryAction("${activity.getString(R.string.remote_device)} · ${peerLabel(peer)}") {}
             val versionWarning = label("", true)
             fun updateVersionWarning() {
                 versionWarning.text = if (device.version.isNotBlank() && peer?.version?.isNotBlank() == true &&
@@ -411,10 +415,10 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             updateVersionWarning()
             peerButton.setOnClickListener {
                 val options = devices.filter { it.name != device.name }
-                activity.wheelPicker(activity.getString(R.string.remote_device), options.map { it.name }, options.indexOf(peer).coerceAtLeast(0)) {
+                activity.wheelPicker(activity.getString(R.string.remote_device), options.map(::peerLabel), options.indexOf(peer).coerceAtLeast(0)) {
                     peer = options[it]
                     if (old == null) destinationPort.setText(if (peer?.os?.contains("windows", true) == true) "3389" else "22")
-                    peerButton.text = "${activity.getString(R.string.remote_device)} · ${peer?.name}"
+                    peerButton.text = "${activity.getString(R.string.remote_device)} · ${peerLabel(peer)}"
                     updateVersionWarning()
                 }
             }
@@ -428,7 +432,21 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             addView(targetRow)
             val whitelist = field(activity.getString(R.string.access_whitelist), value.whitelist,
                 helper = activity.getString(R.string.whitelist_tip))
-            val relay = field(activity.getString(R.string.relay_node), value.specRelayNode)
+            var relay = value.specRelayNode
+            if (device.version.isNotBlank() && compareVersions(device.version, "3.16.1") > 0) {
+                val relayLabel = activity.getString(R.string.relay_node)
+                val relayButton = secondaryAction("$relayLabel · ${relay.ifBlank { activity.getString(R.string.not_specified) }}") {}
+                relayButton.setOnClickListener {
+                    val options = listOf<String?>(null) + devices.filter {
+                        it.active && (it.natType == 1 || it.hasIPv4 == 1 || it.hasUpnp == 1)
+                    }.map { it.name }
+                    activity.wheelPicker(relayLabel, options.map { it ?: activity.getString(R.string.not_specified) },
+                        options.indexOf(relay.takeIf { it.isNotBlank() }).coerceAtLeast(0)) { index ->
+                        relay = options[index].orEmpty()
+                        relayButton.text = "$relayLabel · ${relay.ifBlank { activity.getString(R.string.not_specified) }}"
+                    }
+                }
+            }
             val priorities = activity.punchPriorityOptions()
             var priority = value.punchPriority
             selector(activity.getString(R.string.punch_priority), priorities, punchPriorityOptionIndex(priority)) {
@@ -451,7 +469,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
                 if (mappingName.length !in 1..32 || target == null || src !in 0..65535 || dst !in 0..65535) { result.text = activity.getString(R.string.mapping_invalid); result.setTextColor(activity.color(R.color.state_error)); return@action }
                 if (duplicate) { result.text = activity.getString(R.string.mapping_port_conflict); result.setTextColor(activity.color(R.color.state_error)); return@action }
                 value.appName = mappingName; value.protocol = protocol; value.srcPort = src; value.peerNode = target.name
-                value.dstHost = host.text.toString().trim(); value.dstPort = dst; value.whitelist = whitelist.text.toString().trim(); value.punchPriority = priority; value.specRelayNode = relay.text?.toString()?.trim().orEmpty()
+                value.dstHost = host.text.toString().trim(); value.dstPort = dst; value.whitelist = whitelist.text.toString().trim(); value.punchPriority = priority; value.specRelayNode = relay
                 runApi(device, activity.getString(R.string.mapping_saved), { session.api.saveMapping(device, old, value, target.edgeServer) }) { dialog.dismiss(); openMappings(device) }
             }
         }
