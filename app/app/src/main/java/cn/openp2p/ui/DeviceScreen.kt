@@ -36,6 +36,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
     private var firstLoad = true
     private var errorMessage: String? = null
     private var busyDevice: String? = null
+    private var revealOnRender = false
     private var currentMappings: List<PortMapping> = emptyList()
     private var refreshSequence = 0
     private var activeRefreshId = 0
@@ -90,6 +91,7 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             firstLoad = false
             if (!manualRefresh) errorMessage = activity.getString(R.string.refresh_timeout)
             swipe.isRefreshing = false
+            revealOnRender = true
             render()
             swipe.snack(activity.getString(R.string.refresh_timeout))
         }, 5_000)
@@ -109,17 +111,22 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
             if (activeRefreshId != refreshId) return@launch
             activeRefreshId = 0
             firstLoad = false
+            revealOnRender = true
             render()
         }
     }
 
     private fun render() {
         list.removeAllViews()
-        if (firstLoad) { list.loadingState(); return }
+        if (firstLoad) { revealOnRender = false; list.loadingState(); return }
         errorMessage?.let { list.errorState(it) { load() } }
         val visible = devices
         if (visible.isEmpty()) {
             list.label(activity.getString(R.string.no_devices_title), true).apply { gravity = Gravity.CENTER; setPadding(0, activity.dp(48), 0, 0) }
+            if (revealOnRender) {
+                revealOnRender = false
+                list.revealChildren()
+            }
             return
         }
         val columns = if (activity.resources.configuration.screenWidthDp >= 840) 2 else 1
@@ -171,6 +178,10 @@ class DeviceScreen(private val activity: MainActivity, private val session: Mana
         if (columns == 2 && visible.size % 2 == 1) gridRow?.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply {
             leftMargin = activity.dp(6)
         })
+        if (revealOnRender) {
+            revealOnRender = false
+            list.revealChildren()
+        }
     }
 
     private fun showMenu(anchor: View, device: Device) {

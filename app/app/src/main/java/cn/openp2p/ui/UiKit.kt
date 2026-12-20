@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import androidx.core.widget.NestedScrollView
 import android.widget.LinearLayout
@@ -22,6 +23,7 @@ import androidx.annotation.ColorRes
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import cn.openp2p.R
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -394,6 +396,34 @@ fun LinearLayout.selector(title: String, values: List<String>, selected: Int, ch
 fun View.snack(message: String, duration: Int = Snackbar.LENGTH_SHORT) = Snackbar.make(this, message, duration).show()
 fun View.toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 
+fun View.reveal(delayMs: Long = 0L, offsetYDp: Int = 8) {
+    val target = this
+    target.animate().cancel()
+    target.alpha = 0f
+    target.translationY = offsetYDp * target.resources.displayMetrics.density
+    val start = {
+        if (ViewCompat.isAttachedToWindow(target)) {
+            target.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(delayMs)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+    }
+    if (ViewCompat.isAttachedToWindow(target)) start() else target.post { start() }
+}
+
+fun ViewGroup.revealChildren(staggerMs: Long = 26L, maxStaggered: Int = 5, offsetYDp: Int = 8) {
+    for (index in 0 until childCount) {
+        val child = getChildAt(index)
+        if (child.visibility == View.VISIBLE) {
+            child.reveal(delayMs = minOf(index, maxStaggered).toLong() * staggerMs, offsetYDp = offsetYDp)
+        }
+    }
+}
+
 class SwipeActionLayout(context: Context) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private lateinit var foreground: View
@@ -428,6 +458,7 @@ class SwipeActionLayout(context: Context) : FrameLayout(context) {
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (::foreground.isInitialized) foreground.animate().cancel()
                 downX = event.x
                 downY = event.y
                 startTranslation = if (::foreground.isInitialized) foreground.translationX else 0f
@@ -453,6 +484,7 @@ class SwipeActionLayout(context: Context) : FrameLayout(context) {
         if (!::foreground.isInitialized || !::actions.isInitialized) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                foreground.animate().cancel()
                 downX = event.x
                 downY = event.y
                 startTranslation = foreground.translationX
@@ -478,7 +510,11 @@ class SwipeActionLayout(context: Context) : FrameLayout(context) {
                         startWidth > 0 && foreground.translationX >= startWidth / 3f -> startWidth
                         else -> 0f
                     }
-                    foreground.animate().translationX(target).setDuration(160).start()
+                    foreground.animate()
+                        .translationX(target)
+                        .setDuration(220L)
+                        .setInterpolator(DecelerateInterpolator(1.8f))
+                        .start()
                     setDragging(false)
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true

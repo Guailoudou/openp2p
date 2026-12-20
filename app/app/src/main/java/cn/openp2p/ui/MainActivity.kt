@@ -2,6 +2,7 @@ package cn.openp2p.ui
 
 import android.app.Activity
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -16,6 +17,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -67,6 +70,11 @@ class MainActivity : AppCompatActivity() {
     private var managedNavigation = false
     private var rebuildingNavigation = false
     private var tokenDraft: String? = null
+    private var lastShownTab: Int? = null
+    private var pendingPageDirection = 0
+    private var navigationInitialized = false
+    private var miniBarWidthAnimator: ValueAnimator? = null
+    private var lastCoreRunning: Boolean? = null
     private var homeScrollY = 0
     private var appearanceOpen = false
     private var receiverRegistered = false
@@ -266,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         authSheets.dismiss()
         accountDetails?.dismiss()
         foregroundCheckJob?.cancel()
+        miniBarWidthAnimator?.cancel()
         if (receiverRegistered) unregisterReceiver(statusReceiver)
         logHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -276,8 +285,14 @@ class MainActivity : AppCompatActivity() {
         val old = if (managed != managedNavigation) HOME else selected
         managedNavigation = managed
         pager.adapter?.notifyDataSetChanged()
-        miniBar.layoutParams.width = dp(minOf(resources.configuration.screenWidthDp - 32, if (managed) 352 else 224))
-        miniBar.requestLayout()
+        val targetWidth = dp(minOf(resources.configuration.screenWidthDp - 32, if (managed) 352 else 224))
+        if (navigationInitialized) {
+            animateMiniBarWidth(targetWidth)
+        } else {
+            miniBar.layoutParams.width = targetWidth
+            miniBar.requestLayout()
+            navigationInitialized = true
+        }
         navigation.menu.clear()
         navigation.menu.add(0, HOME, 0, R.string.nav_home).setIcon(R.drawable.ic_home)
         if (managed) {
@@ -293,7 +308,41 @@ class MainActivity : AppCompatActivity() {
         navigation.itemTextColor = AppearancePreferences.navigationTint(this)
     }
 
+    private fun animateMiniBarWidth(target: Int) {
+        val params = miniBar.layoutParams
+        val current = params.width.takeIf { it > 0 } ?: target
+        miniBarWidthAnimator?.cancel()
+        if (current == target) {
+            params.width = target
+            miniBar.requestLayout()
+            return
+        }
+        miniBarWidthAnimator = ValueAnimator.ofInt(current, target).apply {
+            duration = 240L
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { animator ->
+                val width = animator.animatedValue as Int
+                val layoutParams = miniBar.layoutParams
+                if (layoutParams.width != width) {
+                    layoutParams.width = width
+                    miniBar.requestLayout()
+                }
+            }
+            start()
+        }
+    }
+
     private fun showSelected() {
+        val previousTab = lastShownTab
+        lastShownTab = selected
+        val ids = tabIds()
+        val fromIndex = previousTab?.let(ids::indexOf) ?: -1
+        val toIndex = ids.indexOf(selected)
+        pendingPageDirection = when {
+            previousTab == null || previousTab == selected -> 0
+            fromIndex >= 0 && toIndex >= 0 -> if (toIndex > fromIndex) 1 else -1
+            else -> 1
+        }
         content = pageHosts.getOrPut(selected) { FrameLayout(this) }
         logHandler.removeCallbacksAndMessages(null)
         when (selected) {
@@ -311,9 +360,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setPage(view: View) {
+        val direction = pendingPageDirection
+        pendingPageDirection = 0
+        view.animate().cancel()
+        view.alpha = 1f
+        view.translationX = 0f
         (view.parent as? android.view.ViewGroup)?.removeView(view)
-        content.removeAllViews()
+        while (content.childCount > 0) {
+            val child = content.getChildAt(0)
+            child.animate().cancel()
+            content.removeViewAt(0)
+        }
         content.addView(view, FrameLayout.LayoutParams(-1, -1))
+        if (direction != 0) {
+            view.alpha = 0f
+            view.translationX = dp(18).toFloat() * direction
+            view.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.8f))
+                .start()
+        }
     }
 
     private fun showHome() {
@@ -465,6 +533,8 @@ class MainActivity : AppCompatActivity() {
         if (!::coreButton.isInitialized) return
         val running = desiredOverride ?: getSharedPreferences(OpenP2PService.PREFERENCES, MODE_PRIVATE)
             .getBoolean(OpenP2PService.KEY_DESIRED_RUNNING, false)
+        val stateChanged = lastCoreRunning != null && lastCoreRunning != running
+        lastCoreRunning = running
         coreButton.icon = ContextCompat.getDrawable(this, if (running) R.drawable.ic_pause else R.drawable.ic_play)
         coreButton.iconTint = android.content.res.ColorStateList.valueOf(
             color(if (running) R.color.brand_on_primary else R.color.text_primary)
@@ -476,6 +546,17 @@ class MainActivity : AppCompatActivity() {
         coreButton.strokeColor = android.content.res.ColorStateList.valueOf(color(R.color.border_default))
         coreButton.contentDescription = getString(if (running) R.string.stop_openp2p else R.string.start_openp2p)
         coreButton.isEnabled = !homeBusy || running
+        if (stateChanged) {
+            coreButton.animate().cancel()
+            coreButton.scaleX = 0.9f
+            coreButton.scaleY = 0.9f
+            coreButton.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(240L)
+                .setInterpolator(OvershootInterpolator(1.2f))
+                .start()
+        }
     }
 
     private fun requestStartCore() {
@@ -645,16 +726,16 @@ class MainActivity : AppCompatActivity() {
             addView(settingsCard(
                 getString(R.string.management_account),
                 if (session.username.isNotBlank()) "${session.username} · ${getString(if (session.authenticated) R.string.account_signed_in else R.string.account_signed_out)}" else getString(R.string.account_description),
-                android.R.drawable.ic_menu_myplaces
+                R.drawable.ic_account
             ) { showManagementAccount() })
             addView(settingsCard(
                 getString(R.string.background_keep_alive),
-                getString(R.string.android_background_keep_alive_description), android.R.drawable.ic_lock_lock
+                getString(R.string.android_background_keep_alive_description), R.drawable.ic_lock
             ) { showBackgroundHelp() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(settingsCard(getString(R.string.appearance_settings)) {
+            addView(settingsCard(getString(R.string.appearance_settings), icon = R.drawable.ic_palette) {
                 showAppearanceSettings()
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(settingsCard(getString(R.string.about), getString(R.string.about_information), android.R.drawable.ic_dialog_info) {
+            addView(settingsCard(getString(R.string.about), getString(R.string.about_information), R.drawable.ic_info) {
                 showAbout()
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
@@ -815,7 +896,6 @@ class MainActivity : AppCompatActivity() {
             keyValue(getString(R.string.app_version), packageInfo.versionName ?: getString(R.string.unknown_value))
             keyValue(getString(R.string.device_display_name), DeviceNameResolver.resolve(this@MainActivity))
             keyValue(getString(R.string.software_source), "OpenP2P").setOnClickListener { openAgreement("https://github.com/openp2p-cn/openp2p") }
-            keyValue(getString(R.string.harmony_author), "Guailoudou").setOnClickListener { openAgreement("https://github.com/Guailoudou") }
             label(getString(R.string.open_source_description), true)
         }
     }

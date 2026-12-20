@@ -39,6 +39,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
     private var devices: List<Device> = restoredState?.devices ?: emptyList()
     private var firstLoad = restoredState == null
     private var errorMessage: String? = restoredState?.error
+    private var revealOnRender = false
     private val memberIpViews = mutableMapOf<String, TextView>()
     private var refreshSequence = 0
     private var activeRefreshId = 0
@@ -88,6 +89,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
         swipe.setOnRefreshListener { load() }
         root.addView(activity.centered(swipe, fillHeight = true), LinearLayout.LayoutParams(-1, 0, 1f))
         view = root
+        revealOnRender = restoredState != null
         render()
         if (restoredState == null) load()
     }
@@ -107,6 +109,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
             firstLoad = false
             if (!manualRefresh) errorMessage = activity.getString(R.string.refresh_timeout)
             swipe.isRefreshing = false
+            revealOnRender = true
             render()
             swipe.snack(activity.getString(R.string.refresh_timeout))
         }, 5_000)
@@ -127,6 +130,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
             if (activeRefreshId != refreshId) return@launch
             activeRefreshId = 0
             firstLoad = false
+            revealOnRender = true
             render()
         }
     }
@@ -134,7 +138,7 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
     private fun render() {
         body.removeAllViews()
         memberIpViews.clear()
-        if (firstLoad) { body.loadingState(); return }
+        if (firstLoad) { revealOnRender = false; body.loadingState(); return }
         errorMessage?.let { body.errorState(it) { load() } }
         var gatewayInput: TextInputEditText? = null
         val settingsCard = activity.card {
@@ -288,6 +292,10 @@ class NetworkScreen(private val activity: MainActivity, private val session: Man
                 config.mode == "central" && config.centralNode.isBlank() -> view.snack(activity.getString(R.string.central_node_required))
                 else -> persistConfig(config.snapshot(), save) { load() }
             }
+        }
+        if (revealOnRender) {
+            revealOnRender = false
+            body.revealChildren(maxStaggered = 4)
         }
     }
 

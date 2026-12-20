@@ -116,7 +116,7 @@ class OpenP2PService : VpnService() {
         )
 
         val notification = NotificationCompat.Builder(this, channelId ?: "")
-            .setSmallIcon(R.drawable.icon)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("OpenP2P 正在运行")
             .setContentText("保持点对点连接与虚拟网络在线")
             .setOngoing(true).setContentIntent(pendingIntent).build()
