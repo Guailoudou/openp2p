@@ -815,7 +815,6 @@ class MainActivity : AppCompatActivity() {
             keyValue(getString(R.string.app_version), packageInfo.versionName ?: getString(R.string.unknown_value))
             keyValue(getString(R.string.device_display_name), DeviceNameResolver.resolve(this@MainActivity))
             keyValue(getString(R.string.software_source), "OpenP2P").setOnClickListener { openAgreement("https://github.com/openp2p-cn/openp2p") }
-            keyValue(getString(R.string.harmony_author), "Guailoudou").setOnClickListener { openAgreement("https://github.com/Guailoudou") }
             label(getString(R.string.open_source_description), true)
         }
     }

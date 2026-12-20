@@ -292,7 +292,6 @@
     <string name="app_version">应用版本</string>
     <string name="device_display_name">设备显示名称</string>
     <string name="software_source">软件开源</string>
-    <string name="harmony_author">鸿蒙端作者</string>
     <string name="unknown_value">未知</string>
     <string name="android_native_client">Android 原生客户端</string>
     <string name="token_sync_hint">OpenP2P Token 已自动同步并锁定</string>
