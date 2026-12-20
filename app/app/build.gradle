@@ -3,10 +3,24 @@ plugins {
     id 'kotlin-android'
 }
 
+def androidSigningKeystore = System.getenv("ANDROID_KEYSTORE_FILE")
+def androidSigningStorePassword = System.getenv("ANDROID_STORE_PASSWORD")
+def androidSigningKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+def androidSigningKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+def hasAndroidReleaseSigning = [
+    androidSigningKeystore, androidSigningStorePassword, androidSigningKeyAlias, androidSigningKeyPassword
+].every { it != null && !it.trim().isEmpty() }
+def isCiBuild = System.getenv("CI") == "true"
+
 android {
     signingConfigs {
         release {
-            if (System.getenv("CI") != "true") {
+            if (hasAndroidReleaseSigning) {
+                storeFile file(androidSigningKeystore.trim())
+                storePassword androidSigningStorePassword
+                keyAlias androidSigningKeyAlias.trim()
+                keyPassword androidSigningKeyPassword
+            } else if (!isCiBuild) {
                 storeFile file('C:\\work\\src\\openp2p-client\\app\\openp2p.jks')
                 storePassword 'YOUR-PASSWORD'
                 keyAlias 'openp2p.keys'
@@ -33,7 +47,12 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (System.getenv("CI") != "true") {
+            if (hasAndroidReleaseSigning) {
+                signingConfig signingConfigs.release
+            } else if (isCiBuild) {
+                // CI keeps builds installable when no release keystore secrets are configured.
+                signingConfig signingConfigs.debug
+            } else {
                 signingConfig signingConfigs.release
             }
         }

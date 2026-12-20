@@ -51,18 +51,39 @@ jobs:
           test -s app/app/libs/openp2p-sources.jar
           cp app/app/libs/openp2p.aar app/app/libs/openp2p-sources.jar artifacts/android/
 
-      - name: Build unsigned Android packages
+      - name: Build signed Android packages
         working-directory: app
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/21.4.7075529
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/android-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$ANDROID_KEYSTORE_FILE"
+            test -s "$ANDROID_KEYSTORE_FILE"
+            export ANDROID_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            export ANDROID_KEY_ALIAS
+            export ANDROID_KEY_PASSWORD
+            echo "Android release signing: configured from repository secrets."
+          else
+            unset ANDROID_KEYSTORE_FILE ANDROID_STORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+            echo "::notice::Android release signing secrets are not configured; signing with the CI debug key."
+          fi
+
           ./gradlew assembleRelease bundleRelease --no-daemon
 
-          APK="$(find app/build/outputs/apk/release -name '*-unsigned.apk' -print -quit)"
+          APK="$(find app/build/outputs/apk/release -name '*.apk' ! -name '*-unsigned.apk' -print -quit)"
           AAB="$(find app/build/outputs/bundle/release -name '*.aab' -print -quit)"
           test -n "$APK" && test -s "$APK"
           test -n "$AAB" && test -s "$AAB"
+
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f -print | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
           cp "$APK" "$AAB" ../artifacts/android/
 
       - name: Upload Android artifacts

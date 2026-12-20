@@ -28,3 +28,14 @@ cd app
 ./gradlew assembleRelease bundleRelease
 
 ```
+
+## GitHub Actions Android signing
+
+`Mobile Builds` uses a release keystore when these repository secrets are configured:
+
+- `ANDROID_KEYSTORE_BASE64`: Base64-encoded keystore file (`.jks` / `.p12`);
+- `ANDROID_KEYSTORE_PASSWORD`: keystore password;
+- `ANDROID_KEY_ALIAS`: signing key alias;
+- `ANDROID_KEY_PASSWORD`: signing key password.
+
+If the secrets are not configured, CI signs the release APK/AAB with the temporary Android debug key so the APK remains installable for testing. That debug signature is not stable across CI runs and must not be used for publishing; configure the secrets above for release builds. The workflow runs `apksigner verify` before uploading the Android artifact.
