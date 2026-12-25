@@ -323,7 +323,7 @@ func (app *p2pApp) buildDirectTunnel(idx int) error {
 	gLog.d("appid:%d buildDirectTunnel push %s ServerSideSaveMemApp: %s", app.id, app.config.LogPeerNode(), prettyJson(req2))
 
 	// }
-	gLog.d("appid:%d buildDirectTunnel ok. %s use tid %d", app.id, app.config.AppName, t.id)
+	gLog.i("appid:%d buildDirectTunnel ok. %s use tid %d", app.id, app.config.AppName, t.id)
 	return nil
 }
 
@@ -457,7 +457,7 @@ func (app *p2pApp) buildRelayTunnel(idx int) error {
 	pn.push(config.PeerNode, MsgPushServerSideSaveMemApp, &req2)
 	gLog.d("appid:%d buildRelayTunnel push %s relay ServerSideSaveMemApp: %s", app.id, config.LogPeerNode(), prettyJson(req2))
 	// }
-	gLog.d("appid:%d buildRelayTunnel %s use tunnel %d", app.id, app.config.AppName, t.id)
+	gLog.i("appid:%d buildRelayTunnel %s use tunnel %d", app.id, app.config.AppName, t.id)
 	return nil
 }
 
